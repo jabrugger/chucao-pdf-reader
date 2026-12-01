@@ -66,14 +66,9 @@ LRESULT CALLBACK OutlineProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         auto notification = reinterpret_cast<NMHDR*>(lp);
         if (notification->hwndFrom == app->outlineTree && notification->code == NM_CUSTOMDRAW) {
             auto draw = reinterpret_cast<NMTVCUSTOMDRAW*>(lp);
-            if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
-                if (app->outlineHighlight) app->PaintOutlineHighlight(draw->nmcd.hdc, app->outlineHighlight);
-                return CDRF_NOTIFYITEMDRAW;
-            }
-            if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && app->outlineHighlight &&
-                reinterpret_cast<HTREEITEM>(draw->nmcd.dwItemSpec) == app->outlineHighlight) {
-                draw->clrTextBk = app->OutlineTint(); return CDRF_NEWFONT;
-            }
+            if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)
+                return app->PaintOutlineItem(*draw) ? CDRF_SKIPDEFAULT : CDRF_DODEFAULT;
             return CDRF_DODEFAULT;
         }
         if (notification->hwndFrom == app->outlineTree && notification->code == TVN_ITEMEXPANDEDW) {
@@ -100,7 +95,13 @@ LRESULT CALLBACK OutlineProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 // messages, and a miss left filtered rows inert.
 LRESULT CALLBACK OutlineTreeProc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (message == WM_NCDESTROY) RemoveWindowSubclass(window, OutlineTreeProc, 1);
+    if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_UPDATEUISTATE) {
+        InvalidateRect(window, nullptr, FALSE);
+        return DefSubclassProc(window, message, wp, lp);
+    }
     if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) {
+        if (message == WM_LBUTTONDOWN)
+            SendMessageW(GetAncestor(window, GA_ROOT), WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
         LRESULT result = DefSubclassProc(window, message, wp, lp);
         auto app = reinterpret_cast<Reader*>(GetWindowLongPtrW(GetAncestor(window, GA_ROOT), GWLP_USERDATA));
         if (app && message == WM_LBUTTONDOWN) app->outlineClickHandled = false;

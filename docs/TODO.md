@@ -14,6 +14,9 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
   9 saltos incluyendo regresos, desplazamiento y conservación del ajuste al ancho).
   El PDF de usuario no se incorpora al repositorio. Evidencia:
   [outline-navigation.md](outline-navigation.md).
+- [x] Mantener visible el texto del índice al activar un marcador. El indicador
+  de lectura se dibuja en el margen y el árbol conserva su selección nativa.
+  Evidencia: [outline-navigation.md](outline-navigation.md).
 
 Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.md).
 

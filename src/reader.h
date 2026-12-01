@@ -900,17 +900,102 @@ public:
                    (GetGValue(a) * (100 - percent) + GetGValue(b) * percent) / 100,
                    (GetBValue(a) * (100 - percent) + GetBValue(b) * percent) / 100);
     }
-    // Drawn before the items: the tree repaints each label's own background afterwards
-    // (with the tint, see NM_CUSTOMDRAW), so the full row and the edge bar go here.
-    void PaintOutlineHighlight(HDC dc, HTREEITEM item) {
-        RECT row{}, client{}; GetClientRect(outlineTree, &client);
-        if (!TreeView_GetItemRect(outlineTree, item, &row, FALSE)) return;
+    // Custom-draw each outline row so reading highlight, selection, hover, dark
+    // theme and high contrast never conflict with Explorer's native selection box
+    // or hide text on selected+focused rows.
+    bool PaintOutlineItem(const NMTVCUSTOMDRAW& draw) {
+        auto item = reinterpret_cast<HTREEITEM>(draw.nmcd.dwItemSpec);
+        if (!outlineTree || !item) return false;
+        RECT row{}, label{}, client{};
+        GetClientRect(outlineTree, &client);
+        if (!TreeView_GetItemRect(outlineTree, item, &row, FALSE)) return false;
+        if (!TreeView_GetItemRect(outlineTree, item, &label, TRUE)) return false;
         row.left = 0; row.right = client.right;
-        SetDCBrushColor(dc, OutlineTint());
+        if (row.right <= row.left || row.bottom <= row.top) return true;
+
+        HDC dc = draw.nmcd.hdc;
+        bool highlighted = item == outlineHighlight;
+        bool rowSelected = (draw.nmcd.uItemState & CDIS_SELECTED) != 0;
+        bool hot = (draw.nmcd.uItemState & CDIS_HOT) != 0;
+        bool focused = GetFocus() == outlineTree;
+        bool highContrast = UsingHighContrast();
+
+        COLORREF bg = UiTheme().bar;
+        COLORREF fg = UiTheme().ink;
+        if (highContrast) {
+            if (highlighted || (rowSelected && focused)) {
+                bg = GetSysColor(COLOR_HIGHLIGHT);
+                fg = GetSysColor(COLOR_HIGHLIGHTTEXT);
+            } else {
+                bg = GetSysColor(COLOR_WINDOW);
+                fg = GetSysColor(COLOR_WINDOWTEXT);
+            }
+        } else {
+            if (highlighted) bg = OutlineTint();
+            else if ((rowSelected && focused) || hot) bg = UiTheme().hover;
+        }
+
+        SetDCBrushColor(dc, bg);
         FillRect(dc, &row, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-        RECT edge{row.left, row.top + D(4), row.left + std::max(2, D(3)), row.bottom - D(4)};
-        SetDCBrushColor(dc, UiTheme().accent);
-        FillRect(dc, &edge, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+
+        int barW = std::max(2, D(3));
+        int minContentLeft = highlighted ? barW + D(2) : 0;
+
+        int saved = SaveDC(dc);
+        IntersectClipRect(dc, minContentLeft, row.top, std::max<LONG>(minContentLeft, client.right - D(4)), row.bottom);
+
+        if (TreeView_GetChild(outlineTree, item) != nullptr) {
+            int indent = std::max(D(16), static_cast<int>(TreeView_GetIndent(outlineTree)));
+            float cx = static_cast<float>(label.left) - indent * 0.5f;
+            float cy = (row.top + row.bottom) * 0.5f;
+            if (cx > static_cast<float>(minContentLeft)) {
+                bool expanded = (TreeView_GetItemState(outlineTree, item, TVIS_EXPANDED) & TVIS_EXPANDED) != 0;
+                COLORREF chevronColor = highContrast ? fg : (highlighted ? UiTheme().accent : UiTheme().muted);
+                Gdiplus::Graphics graphics(dc);
+                if (graphics.GetLastStatus() == Gdiplus::Ok) {
+                    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                    Gdiplus::Pen pen(UiDraw::Color(chevronColor), std::max(1.3f, static_cast<float>(D(16)) / 10.0f));
+                    pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+                    pen.SetLineJoin(Gdiplus::LineJoinRound);
+                    float r = std::max(3.0f, static_cast<float>(D(35)) / 10.0f);
+                    if (expanded) {
+                        graphics.DrawLine(&pen, cx - r, cy - r * 0.45f, cx, cy + r * 0.55f);
+                        graphics.DrawLine(&pen, cx, cy + r * 0.55f, cx + r, cy - r * 0.45f);
+                    } else {
+                        graphics.DrawLine(&pen, cx - r * 0.45f, cy - r, cx + r * 0.55f, cy);
+                        graphics.DrawLine(&pen, cx + r * 0.55f, cy, cx - r * 0.45f, cy + r);
+                    }
+                }
+            }
+        }
+
+        wchar_t text[1100]{};
+        TVITEMW info{}; info.mask = TVIF_TEXT; info.hItem = item; info.pszText = text; info.cchTextMax = 1100;
+        if (TreeView_GetItem(outlineTree, &info)) {
+            auto oldFont = SelectObject(dc, font);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, fg);
+            RECT textRect{label.left + D(2), row.top, std::max<LONG>(label.left + D(2), client.right - D(6)), row.bottom};
+            DrawTextW(dc, text, -1, &textRect, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SelectObject(dc, oldFont);
+        }
+        RestoreDC(dc, saved);
+
+        if (highlighted) {
+            RECT edge{0, row.top + D(4), barW, row.bottom - D(4)};
+            SetDCBrushColor(dc, highContrast ? GetSysColor(COLOR_HIGHLIGHTTEXT) : UiTheme().accent);
+            FillRect(dc, &edge, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        }
+
+        bool showFocus = focused && rowSelected && !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
+        if (showFocus) {
+            RECT focusRc{highlighted ? barW + D(1) : D(1), row.top + D(1), client.right - D(1), row.bottom - D(1)};
+            if (focusRc.right > focusRc.left && focusRc.bottom > focusRc.top) {
+                SetTextColor(dc, fg); SetBkColor(dc, bg);
+                DrawFocusRect(dc, &focusRc);
+            }
+        }
+        return true;
     }
     void ApplyOutlineFilter() {
         outlineFilterQuery = outlineFilter ? Text(outlineFilter) : std::wstring{};

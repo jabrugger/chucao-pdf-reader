@@ -115,3 +115,10 @@ La suite completa `scripts/test-reader.ps1 -Executable cmake\Release\Chucao.exe`
 pasó después de recompilar sus herramientas de prueba, incluidos los destinos
 XYZ/Fit y las variantes con rotación/recorte, enlaces, búsqueda, contraseñas,
 pestañas, sesión, interfaz y asociación temporal de prueba.
+
+## Texto de la fila al activar un marcador
+
+Al activar «1. Agente Dev» en el PDF de prueba, el documento llegaba al título
+pero la fila resaltada podía quedar sin texto. El árbol dibuja ahora sus propias
+etiquetas y estados de selección. Chucao dibuja la marca de lectura únicamente
+en el margen después del pintado del árbol, fuera del área del texto.
