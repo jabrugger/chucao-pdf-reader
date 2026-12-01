@@ -15,7 +15,7 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
   El PDF de usuario no se incorpora al repositorio. Evidencia:
   [outline-navigation.md](outline-navigation.md).
 - [x] Mantener visible el texto del índice al activar un marcador. El indicador
-  de lectura se dibuja en el margen y el árbol conserva su selección nativa.
+  de lectura, el texto y el foco se dibujan juntos en cada fila.
   Evidencia: [outline-navigation.md](outline-navigation.md).
 
 Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.md).
