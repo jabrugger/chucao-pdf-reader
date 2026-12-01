@@ -15,6 +15,40 @@ struct PdfDestination {
     bool hasRectangle = false;
     double left = 0, bottom = 0, right = 0, top = 0;
 };
+// A small affine snapshot of PDFium's page transform. Captured while the page is
+// already open, so the UI can compare bookmark positions without PDFium calls or
+// loading every page in the document. Includes CropBox and intrinsic rotation.
+struct PageCoordinates {
+    bool valid = false;
+    double defaultX = 0, defaultY = 0;
+    double originY = 0, fromX = 0, fromY = 0;
+    double Y(double x, double y) const {
+        return std::clamp(originY + fromX * x + fromY * y, 0.0, 1.0);
+    }
+};
+inline PageCoordinates ReadPageCoordinates(FPDF_PAGE page) {
+    PageCoordinates result;
+    int x = 0, a = 0, b = 0, c = 0;
+    constexpr int extent = 1000000;
+    if (FPDF_DeviceToPage(page, 0, 0, extent, extent, 0, 0, 0, &result.defaultX, &result.defaultY) &&
+        FPDF_PageToDevice(page, 0, 0, extent, extent, 0, 0, 0, &x, &a) &&
+        FPDF_PageToDevice(page, 0, 0, extent, extent, 0, 1000, 0, &x, &b) &&
+        FPDF_PageToDevice(page, 0, 0, extent, extent, 0, 0, 1000, &x, &c)) {
+        result.valid = true;
+        result.originY = a / static_cast<double>(extent);
+        result.fromX = (static_cast<double>(b) - a) / (1000.0 * extent);
+        result.fromY = (static_cast<double>(c) - a) / (1000.0 * extent);
+    }
+    return result;
+}
+inline double OutlineDestinationY(const PdfDestination& destination, const PageCoordinates& coordinates) {
+    if (!coordinates.valid) return 0;
+    if (destination.view == PDFDEST_VIEW_FITR && destination.hasRectangle)
+        return std::min(coordinates.Y(destination.left, destination.top), coordinates.Y(destination.right, destination.bottom));
+    // Match ResolveDestination's top-edge fallback for destinations without Y.
+    if (!destination.hasY) return 0;
+    return coordinates.Y(destination.hasX ? destination.x : coordinates.defaultX, destination.y);
+}
 struct DestinationLocation {
     int page = -1;
     double width = 0, height = 0, x = 0, y = 0;
@@ -26,6 +60,7 @@ struct DestinationLocation {
     // FitH/FitBH without a top coordinate keep the reader's vertical scroll;
     // FitV/FitBV without a left coordinate keep the horizontal one.
     bool preserveY = false, preserveX = false;
+    PageCoordinates coordinates;
 };
 inline PdfDestination ReadDestination(FPDF_DOCUMENT pdf, FPDF_DEST destination) {
     PdfDestination result;
@@ -67,6 +102,7 @@ inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestin
     DestinationLocation result;
     if (destination.page < 0 || destination.page >= FPDF_GetPageCount(pdf)) return result;
     auto page = FPDF_LoadPage(pdf, destination.page); if (!page) return result;
+    result.coordinates = ReadPageCoordinates(page);
     result.width = FPDF_GetPageWidth(page); result.height = FPDF_GetPageHeight(page);
     if (result.width > 0 && result.height > 0 && std::isfinite(result.width) && std::isfinite(result.height)) {
         result.page = destination.page;

@@ -85,6 +85,8 @@ int wmain(int argc, wchar_t** argv) {
             outline = read(name);
             auto target = ResolveDestination(pdf, outline.entries[1].destination);
             Check(target.page == 1 && target.y > 0, "resolved outline position");
+            Check(target.coordinates.valid && std::abs(OutlineDestinationY(outline.entries[1].destination, target.coordinates) - target.y) < .00002,
+                "cached page transform matches navigation including rotation/crop");
             auto page = FPDF_LoadPage(pdf, 1); double x = 0, y = 0;
             bool mapped = FPDF_DeviceToPage(page, 0, 0, 100000, 100000, 0,
                 static_cast<int>(std::round(target.x * 100000)), static_cast<int>(std::round(target.y * 100000)), &x, &y) != 0;
@@ -126,6 +128,28 @@ int wmain(int argc, wchar_t** argv) {
             Check(omitted.preserveX == c.preserveX && omitted.preserveY == c.preserveY, "omitted axis preserved");
         }
         Check(read(L"sample.pdf").entries.empty(), "document without outline");
+        // Multiple headings on one page must follow position, not outline order.
+        // These coordinates are synthetic; no user's document is a test fixture.
+        outline = read(L"sample.pdf");
+        auto page = FPDF_LoadPage(pdf, 0);
+        auto coordinates = ReadPageCoordinates(page);
+        FPDF_ClosePage(page);
+        DocumentLayout layout; layout.Reset(2); layout.Learn(0, 612, 792); layout.Rebuild(900, 1.0);
+        auto heading = [](int p, double y) {
+            PdfDestination dest; dest.page = p; dest.view = PDFDEST_VIEW_XYZ;
+            dest.hasY = true; dest.y = y;
+            return OutlineEntry{L"Synthetic heading", -1, p, dest};
+        };
+        outline.entries = {heading(0, 600), heading(0, 200), heading(0, 400), heading(-1, 700)};
+        std::map<int, PageCoordinates> mappings{{0, coordinates}};
+        Check(OutlineEntryAt(outline, layout, mappings, layout.Top(0)) == -1, "before first heading has no active section");
+        Check(OutlineEntryAt(outline, layout, mappings, layout.Top(0) + 220) == 0, "first heading, not last same-page bookmark");
+        Check(OutlineEntryAt(outline, layout, mappings, layout.Top(0) + 420) == 2, "unordered bookmarks follow visual position");
+        Check(OutlineEntryAt(outline, layout, mappings, layout.Top(0) + 620) == 1, "last heading follows actual position");
+        Check(OutlineEntryAt(outline, layout, mappings, layout.Top(0) + 220) == 0, "backward navigation restores first heading");
+        Check(OutlineEntryAt(outline, layout, {}, layout.Top(0) + 220) == -1, "pending geometry does not guess a section");
+        outline.entries.push_back(heading(0, 994.25));
+        Check(OutlineEntryAt(outline, layout, mappings, layout.Top(0)) == 4, "out-of-page destination agrees with clamped navigation");
         outline = read(L"outline-cycle.pdf");
         Check(outline.limited && outline.entries.size() == 3, "circular reference stops");
         outline = read(L"outline-long-title.pdf");

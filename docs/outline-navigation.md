@@ -1,8 +1,9 @@
-# Navegación desde el índice — 2026-11-15
+# Navegación desde el índice — actualizado 2026-12-01
 
 Un clic o Enter en una entrada del índice lleva a su destino dentro del PDF.
-Los destinos XYZ respetan sus coordenadas, incluidas rotación y CropBox, y aplican
-su zoom cuando es positivo; cero o null conserva el zoom del lector.
+Los destinos XYZ respetan sus coordenadas, incluidas rotación y CropBox. El índice
+conserva el zoom y el modo de ajuste elegidos por el usuario; los enlaces internos
+sí aplican el zoom positivo del destino, conservándolo con cero o null.
 Alt+Izquierda vuelve al punto anterior con su zoom y posición
 horizontal. El historial es compartido con los enlaces internos y conserva hasta
 64 posiciones. Las entradas sin destino interno no producen un salto ni abren
@@ -23,7 +24,8 @@ la interfaz mientras se carga la página destino.
 
 ## Modos de ajuste
 
-La misma aplicación de destinos se usa para marcadores y enlaces internos:
+Ambos comparten la conversión de posición. Los ajustes de zoom de la tabla se
+aplican a los enlaces internos; los marcadores conservan el modo de lectura:
 
 | Destino | Resultado |
 | --- | --- |
@@ -78,5 +80,38 @@ omitieron y la coordenada omitida usa el borde superior/izquierdo visual.
   y los ejes a conservar de las coordenadas omitidas.
 
 El clic único y los accesos del panel integrado se verificaron con un fixture en
-la ventana visible. Pendiente manual: marcadores de documentos reales, percepción
-de la posición de llegada y escalado a distintos DPI.
+la ventana visible. Pendiente manual: percepción de llegada en más documentos y
+escalado a distintos DPI.
+
+## Resaltado de secciones en una misma página — 2026-12-01
+
+Se reprodujo con un PDF real de cuatro páginas y siete marcadores: al abrir la
+primera sección, Chucao resaltaba otra sección posterior de esa misma página.
+La selección de sección actual comparaba solo páginas y tomaba el último marcador
+en el orden del árbol. El salto sí respetaba las coordenadas del destino.
+
+Ahora se elige el destino más cercano anterior al punto de lectura, comparando
+página y posición vertical visual. El worker adjunta una transformación pequeña
+de coordenadas a los bitmaps y destinos ya cargados; incluye rotación y CropBox.
+No hay llamadas a PDFium desde la interfaz ni carga adicional de páginas. La
+geometría se conserva al cambiar de zoom y se limpia al cambiar de documento.
+Las secciones aún sin geometría no se adivinan durante la carga de la página.
+
+Verificación: nueve saltos del PDF real (sus siete entradas y dos regresos),
+posición contra las coordenadas originales, resaltado, desplazamiento sin clic y
+conservación del ajuste al ancho. Se inspeccionaron capturas del render real de
+Chucao; documento y capturas permanecen locales en archivos ignorados. El último
+marcador de ese PDF contiene Y=994,25 en una página de alto 842: apunta fuera de
+ella y se acota a su borde superior. No se intenta inferir otro destino por título.
+
+`outline-test.exe` añade casos sintéticos de varias secciones en una página,
+marcadores fuera de orden, regreso, geometría pendiente y coordenadas fuera de
+página. También compara la transformación almacenada con la resolución del
+destino en páginas normales y rotadas/recortadas. El target CMake de `layout-test`
+declara UTF-8 para interpretar correctamente su prueba de palabras acentuadas,
+igual que la compilación mediante `build.cmd`.
+
+La suite completa `scripts/test-reader.ps1 -Executable cmake\Release\Chucao.exe`
+pasó después de recompilar sus herramientas de prueba, incluidos los destinos
+XYZ/Fit y las variantes con rotación/recorte, enlaces, búsqueda, contraseñas,
+pestañas, sesión, interfaz y asociación temporal de prueba.

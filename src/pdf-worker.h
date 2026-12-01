@@ -5,6 +5,7 @@ namespace {
 struct Result {
     enum Kind { Image, Opened, Password, Failure, Search, Printed, Geometry, Copied, OutlineReady, LinksReady, LinkFollowed, OutlineFollowed, Closed } kind = Failure;
     DocumentOutline outline;
+    PageCoordinates coordinates;
     std::vector<PageLink> links;
     LinkTarget linkTarget;
     unsigned long long document = 0, revision = 0, viewVersion = 0;
@@ -164,6 +165,7 @@ public:
                     mode == ZoomMode::FitPage ? std::min(widthScale, heightScale) : widthScale;
             }
             result->pageWidth = width; result->pageHeight = height;
+            result->coordinates = ReadPageCoordinates(pdfPage);
             // Bound allocations before conversion to integers; never render giant pages unchecked.
             auto target = LimitRenderSize(width, height, scale);
             if (target.width <= 0 || target.height <= 0) {

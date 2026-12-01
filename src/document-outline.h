@@ -7,9 +7,30 @@
 #include <vector>
 #include <utility>
 #include "pdf-destinations.h"
+#include "document-layout.h"
+#include <map>
 
 struct OutlineEntry { std::wstring title; int parent = -1, page = -1; PdfDestination destination; };
 struct DocumentOutline { std::vector<OutlineEntry> entries; bool limited = false; };
+
+inline int OutlineEntryAt(const DocumentOutline& outline, const DocumentLayout& layout,
+    const std::map<int, PageCoordinates>& coordinates, std::int64_t reading) {
+    if (layout.Count() == 0) return -1;
+    int page = layout.PageAt(reading), found = -1;
+    std::int64_t nearest = -1;
+    for (int i = 0; i < static_cast<int>(outline.entries.size()); ++i) {
+        const auto& entry = outline.entries[i];
+        if (entry.page < 0 || entry.page > page) continue;
+        auto mapping = coordinates.find(entry.page);
+        // Visible pages supply their transform with their bitmap. Do not guess
+        // which same-page heading is current while that page is still loading.
+        if (entry.page == page && mapping == coordinates.end() && entry.destination.hasY) continue;
+        double y = mapping != coordinates.end() ? OutlineDestinationY(entry.destination, mapping->second) : 0;
+        auto position = layout.Top(entry.page) + static_cast<std::int64_t>(y * layout.Height(entry.page));
+        if (position <= reading && position >= nearest) { nearest = position; found = i; }
+    }
+    return found;
+}
 
 // Called only by the PDFium worker. No page loading or external actions.
 inline DocumentOutline ReadOutline(FPDF_DOCUMENT pdf, const std::function<bool()>& cancelled) {

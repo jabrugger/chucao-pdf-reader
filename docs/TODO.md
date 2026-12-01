@@ -1,12 +1,19 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-11-23.
+Actualizado: 2026-12-01.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
 El contexto de las etapas está en [roadmap.md](roadmap.md).
 
 ## Próxima tanda, en orden
+
+- [x] Corregir el resaltado del índice cuando varias secciones comparten página:
+  comparar la posición visual del destino, también con marcadores desordenados,
+  rotación y recorte. Validado localmente con el PDF real de OpenCode (7 entradas,
+  9 saltos incluyendo regresos, desplazamiento y conservación del ajuste al ancho).
+  El PDF de usuario no se incorpora al repositorio. Evidencia:
+  [outline-navigation.md](outline-navigation.md).
 
 Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.md).
 

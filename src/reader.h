@@ -35,6 +35,7 @@ public:
     }
     DocumentOutline outline;
     bool outlineLoaded = false, outlinePending = false, outlineTest = false;
+    std::map<int, PageCoordinates> pageCoordinates;
     std::vector<HTREEITEM> outlineItems;   // tree item of each outline entry
     HTREEITEM outlineHighlight = nullptr;  // row shaded for the section being read
     int outlineChecks = 0, outlineStep = 0;
@@ -861,17 +862,12 @@ public:
             UpdateOutlineHighlight();
         }
     }
-    // Last entry, in document order, that starts at or before the page under the
-    // reading point. It is page-granular on purpose: a destination's Y is expressed in
-    // the unrotated, uncropped page space and the outline is read without loading pages,
-    // so comparing Y would be wrong on rotated or cropped pages.
+    // Choose the nearest preceding destination in visual document coordinates,
+    // rather than the last bookmark on the current page (or in outline order).
     int CurrentOutlineEntry() const {
         if (!pages || !outlineLoaded || outline.entries.empty() || layout.Count() == 0) return -1;
-        int p = layout.PageAt(scroll + std::min(D(40), ViewHeight() / 2));
-        int found = -1;
-        for (int i = 0; i < static_cast<int>(outline.entries.size()); ++i)
-            if (outline.entries[i].page >= 0 && outline.entries[i].page <= p) found = i;
-        return found;
+        auto reading = scroll + std::min(D(40), ViewHeight() / 2);
+        return OutlineEntryAt(outline, layout, pageCoordinates, reading);
     }
     // Shades the row of the section being read. A section inside a collapsed chapter
     // shades the nearest visible ancestor; the user's expand/collapse state is untouched.
@@ -1784,7 +1780,7 @@ public:
         if (outlineFilter) SetWindowTextW(outlineFilter, L"");
         if (HWND clear = outlineWindow ? GetDlgItem(outlineWindow, OutlineFilterClear) : nullptr)
             ShowWindow(clear, SW_HIDE);
-        outline = {}; outlineLoaded = outlinePending = false; PopulateOutline();
+        outline = {}; pageCoordinates.clear(); outlineLoaded = outlinePending = false; PopulateOutline();
         EndSelection(); ClearSelection(); textPages.clear(); pendingText.clear(); searchPage = -1; searchBoxes.clear();
         path = file; ++document; pages = 0; canCopy = canPrint = false; page = 0; scroll = 0; horizontal = 0; zoom = 0;
         zoomMode = ZoomMode::FitWidth; searching = false;
@@ -2258,6 +2254,7 @@ public:
                 linkHistory.push_back({anchor, (scroll - layout.Top(anchor)) / static_cast<double>(layout.Height(anchor)),
                     (ViewWidth() / 2.0 - layout.Left(anchor, ViewWidth(), horizontal)) / layout.Width(anchor), zoom});
                 auto target = result->linkTarget;
+                if (target.coordinates.valid) pageCoordinates[target.page] = target.coordinates;
                 ClearSelection(); layout.Learn(target.page, target.width, target.height);
                 // A chapter in the outline is a navigation shortcut, not a request
                 // to change the reading scale: keep the user's zoom and fit mode.
@@ -2290,6 +2287,7 @@ public:
             if (result->viewVersion != viewVersion) return;
             {
                 int index = result->page;
+                if (result->coordinates.valid) pageCoordinates[index] = result->coordinates;
                 double renderMilliseconds = result->milliseconds;
                 layout.Learn(index, result->pageWidth, result->pageHeight);
                 if (pendingReadingState) {
