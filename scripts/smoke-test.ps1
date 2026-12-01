@@ -118,3 +118,5 @@ if ($LASTEXITCODE -ne 0) { throw 'Falló apertura/renderizado/búsqueda.' }
 if ($LASTEXITCODE -ne 1) { throw 'Falló el manejo de archivo inexistente.' }
 Write-Host 'Pruebas de apertura, renderizado, búsqueda y archivo inexistente: OK.'
 Write-Host 'Contraseñas y permisos: scripts/test-reader.ps1 incluye fixtures cifrados sintéticos.'
+# The expected failure above leaves the native executable's exit code set to 1.
+exit 0

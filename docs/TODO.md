@@ -100,6 +100,9 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
     visible la pestaña activa), manejo estricto de errores y cancelación de
     `UserChoice` al quitar asociación o desinstalar, y validación estricta de
     tags numéricos en el actualizador (sin desbordamiento ni sufijos inválidos).
+23. [x] Preparar 0.2.20 con la corrección del índice para secciones en una misma
+    página y el texto visible al seleccionar una entrada.
+    Evidencia: [outline-navigation.md](outline-navigation.md).
 
 ## Funciones y diseño
 
