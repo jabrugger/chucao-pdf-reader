@@ -1,10 +1,21 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-01.
+Actualizado: 2026-12-02.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
 El contexto de las etapas está en [roadmap.md](roadmap.md).
+
+## Auditoría de Gemini — 0.2.21
+
+- [x] Administrar el hilo del actualizador y descartar resultados al cerrar Opciones.
+- [x] Comprobar las escrituras de asociación adicionales en Windows.
+- [x] Proteger el diálogo de contraseña sin estado y liberar los pinceles al salir.
+- [x] Reintentar el reemplazo de sesión ante bloqueos transitorios, con espera total de 20 ms.
+- [x] Extraer los métodos de diagnóstico y las opciones de diagnóstico de los archivos principales.
+- [x] Incorporar todas las pruebas de consola al CI y registrar la suite en CTest.
+- [x] Validar consola, lector y paquete 0.2.21.
+- [ ] Publicar 0.2.21 tras verificar GitHub Actions.
 
 ## Próxima tanda, en orden
 

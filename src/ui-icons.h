@@ -62,7 +62,12 @@ inline void SetUiTheme(bool dark) { CurrentPalette() = dark ? &DarkPalette() : &
 // color and kept alive, so light, dark and any high-contrast scheme can change at
 // runtime without leaking one brush per paint.
 inline HBRUSH UiBackgroundBrush() {
-    static std::vector<std::pair<COLORREF, HBRUSH>> brushes;
+    struct BrushCache {
+        std::vector<std::pair<COLORREF, HBRUSH>> entries;
+        ~BrushCache() { for (const auto& entry : entries) DeleteObject(entry.second); }
+    };
+    static BrushCache cache;
+    auto& brushes = cache.entries;
     COLORREF color = UiTheme().bar;
     for (const auto& entry : brushes) if (entry.first == color) return entry.second;
     HBRUSH brush = CreateSolidBrush(color);

@@ -141,8 +141,15 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             DrawFocusRect(dc, &rect);
         return TRUE;
     }
-    if (message == SettingsUpdateReady) {
-        std::unique_ptr<UpdateInfo> info(reinterpret_cast<UpdateInfo*>(lp));
+    if (message == WM_DESTROY) {
+        KillTimer(dialog, 1);
+        if (app->updateChecks) app->updateChecks->Cancel(app->manualUpdateTicket);
+        app->manualUpdateTicket = 0;
+    }
+    if (message == WM_TIMER && wp == 1) {
+        auto info = app->updateChecks->Take(app->manualUpdateTicket);
+        if (!info) return TRUE;
+        KillTimer(dialog, 1);
         if (HWND button = GetDlgItem(dialog, IDC_SETTINGS_CHECK_NOW)) {
             EnableWindow(button, TRUE);
             InvalidateRect(button, nullptr, FALSE);
@@ -172,10 +179,8 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 InvalidateRect(button, nullptr, FALSE);
             }
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"Buscando actualizaciones…");
-            std::thread([dialog]() {
-                auto payload = new UpdateInfo(CheckForUpdate());
-                if (!PostMessageW(dialog, SettingsUpdateReady, 0, reinterpret_cast<LPARAM>(payload))) delete payload;
-            }).detach();
+            app->manualUpdateTicket = app->BeginUpdateCheck();
+            SetTimer(dialog, 1, 100, nullptr);
             return TRUE;
         }
         if (id == IDC_SETTINGS_DEFAULTAPPS && HIWORD(wp) == BN_CLICKED) {

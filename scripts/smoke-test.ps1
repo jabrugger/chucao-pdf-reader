@@ -1,3 +1,4 @@
+param([string]$ToolDirectory)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..'))
 $output = [IO.Path]::Combine($root, 'test-results')
@@ -111,7 +112,8 @@ for ($i = 0; $i -lt 4100; $i++) {
     $wide += "<< /Title (Entry $i) /Parent 9 0 R $next /Dest [3 0 R /Fit] >>"
 }
 Write-PdfFixture ([IO.Path]::Combine($output, 'outline-wide.pdf')) $wide
-$exe = [IO.Path]::Combine($root, 'build', 'pdf-smoke.exe')
+if (!$ToolDirectory) { $ToolDirectory = [IO.Path]::Combine($root, 'build') }
+$exe = [IO.Path]::Combine($ToolDirectory, 'pdf-smoke.exe')
 & $exe $fixture
 if ($LASTEXITCODE -ne 0) { throw 'Falló apertura/renderizado/búsqueda.' }
 & $exe ([IO.Path]::Combine($output, 'missing.pdf'))

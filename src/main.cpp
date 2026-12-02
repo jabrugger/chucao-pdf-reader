@@ -69,36 +69,7 @@ EXTERN_C const MSAAPROPID DECLSPEC_SELECTANY PROPID_ACC_NAME =
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     auto started = std::chrono::steady_clock::now();
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    bool navigationTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-navigation";
-    bool textTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-text";
-    bool destinationsTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-destinations";
-    bool outlineTest = destinationsTest || (argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-outline");
-    bool linksTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-links";
-    bool passwordTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-passwords";
-    int stateTest = argv && argc == 5 ? (std::wstring(argv[1]) == L"--benchmark-state-write" ? 1 : std::wstring(argv[1]) == L"--benchmark-state-read" ? 2 : 0) : 0;
-    bool recentTest = argv && argc == 5 && std::wstring(argv[1]) == L"--benchmark-recents";
-    bool themeTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-theme";
-    bool startupTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-startup";
-    bool dpiTest = argv && argc == 3 && std::wstring(argv[1]) == L"--benchmark-dpi";
-    bool keysTest = argv && argc == 3 && std::wstring(argv[1]) == L"--benchmark-keys";
-    bool hcTest = argv && argc == 3 && std::wstring(argv[1]) == L"--benchmark-highcontrast";
-    bool rapidTest = argv && argc == 5 && std::wstring(argv[1]) == L"--benchmark-rapid";
-    bool tabsTest = argv && argc == 6 && std::wstring(argv[1]) == L"--benchmark-tabs";
-    bool outlineFilterTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-outline-filter";
-    bool windowTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-window";
-    bool fitTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-fit";
-    bool updatesTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-updates";
-    int sessionTest = argv ? (argc == 6 && std::wstring(argv[1]) == L"--benchmark-session-write" ? 1 : argc == 4 && std::wstring(argv[1]) == L"--benchmark-session-read" ? 2 : argc == 4 && std::wstring(argv[1]) == L"--benchmark-session-off" ? 3 : 0) : 0;
-    bool interfaceTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-interface";
-    bool benchmark = sessionTest || interfaceTest || recentTest || themeTest || startupTest || dpiTest || keysTest || hcTest || rapidTest || tabsTest || outlineFilterTest || windowTest || fitTest || updatesTest || stateTest || (argv && argc >= 4 && (std::wstring(argv[1]) == L"--benchmark-open" || navigationTest || textTest || outlineTest || linksTest || passwordTest));
-    bool previewHome = argv && argc >= 3 && std::wstring(argv[1]) == L"--preview-home";
-    bool previewAbout = argv && argc >= 3 && std::wstring(argv[1]) == L"--preview-about";
-    bool previewLoading = argv && argc == 4 && std::wstring(argv[1]) == L"--preview-loading";
-    bool forceDark = false;
-    for (int i = 1; argv && i < argc; ++i) if (std::wstring(argv[i]) == L"--theme-dark") forceDark = true;
-    bool forceHighContrast = false;
-    for (int i = 1; argv && i < argc; ++i) if (std::wstring(argv[i]) == L"--force-highcontrast") forceHighContrast = true;
-    bool shellBenchmark = argv && argc >= 3 && (std::wstring(argv[1]) == L"--benchmark-shell" || previewHome || previewAbout || previewLoading);
+    #include "diagnostic-options.h"
     EnablePerMonitorDpi();
     HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     Gdiplus::GdiplusStartupInput gdiplusInput;

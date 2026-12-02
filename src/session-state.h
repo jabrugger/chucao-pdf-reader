@@ -61,7 +61,15 @@ public:
         if (file == INVALID_HANDLE_VALUE) return false;
         DWORD written = 0; bool ok = WriteFile(file, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) && written == data.size() && FlushFileBuffers(file);
         CloseHandle(file);
-        if (ok) ok = MoveFileExW(temporary.c_str(), filename_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        if (ok) {
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                ok = MoveFileExW(temporary.c_str(), filename_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+                if (ok) break;
+                auto error = GetLastError();
+                if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) break;
+                if (attempt < 2) Sleep(10);
+            }
+        }
         if (!ok) DeleteFileW(temporary.c_str()); return ok;
     }
 };

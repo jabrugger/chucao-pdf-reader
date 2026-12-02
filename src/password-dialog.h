@@ -14,6 +14,7 @@ LRESULT CALLBACK PasswordProc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         state = static_cast<PasswordState*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
     }
+    if (!state) return DefWindowProcW(window, msg, wp, lp);
     if (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL)) {
         state->accepted = LOWORD(wp) == IDOK;
         if (state->accepted) state->value = Text(state->edit);

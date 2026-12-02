@@ -34,8 +34,11 @@ actualizaciones al abrir**. No descarga ni instala nada y no envía telemetría.
   `WINHTTP_DISABLE_REDIRECTS`, extrae el tag del header `Location` (y mantiene
   `FromReleaseJson` para `--benchmark-updates`) y compara versiones numéricamente
   (`v9.9.9` > `0.2.9`).
-- `Reader::StartUpdateCheck` lanza el hilo; el resultado vuelve por el mensaje
-  `UpdateReady` y `OnUpdateChecked` muestra el aviso si corresponde.
+- `UpdateChecks` administra un único hilo y conserva la propiedad de los resultados.
+  La interfaz consulta el resultado con un temporizador, sin enviar punteros a
+  ventanas. Al cerrar Opciones se invalida su consulta. Al terminar el proceso,
+  se espera al hilo antes de liberar sus recursos. El cierre de la ventana es
+  inmediato, aunque el proceso puede esperar a que finalice la petición WinHTTP.
 - La opción aparece en el diálogo de Opciones como una casilla más
   (`IDC_SETTINGS_UPDATES`).
 

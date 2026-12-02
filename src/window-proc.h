@@ -202,6 +202,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     case UpdateReady: app->OnUpdateChecked(reinterpret_cast<UpdateInfo*>(lp)); return 0;
     case WM_SIZE: app->ArrangeChrome(); if (wp != SIZE_MINIMIZED) SetTimer(window, 1, 120, nullptr); return 0;
     case WM_TIMER:
+        if (wp == 11) {
+            if (app->manualUpdateTicket) { KillTimer(window, 11); return 0; }
+            auto info = app->updateChecks->Take(app->automaticUpdateTicket);
+            if (info) { KillTimer(window, 11); app->OnUpdateChecked(info.release()); }
+            return 0;
+        }
         if (wp == 4 && app->dragging) {
             POINT pointer{}; GetCursorPos(&pointer); ScreenToClient(window, &pointer);
             if (pointer.y < app->ContentTop() + app->D(20)) { app->ScrollTo(app->scroll - app->D(28)); app->MoveSelection(pointer.x, pointer.y); }

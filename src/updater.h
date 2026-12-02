@@ -1,7 +1,7 @@
 #pragma once
-// Opt-in "check for updates" against the GitHub releases API.
+// Opt-in release check using an HTTPS HEAD request.
 // Internal fragment of main.cpp: include it only from there, after the Windows
-// headers and app-info.h. Only a single GET of the latest release metadata is
+// headers and app-info.h. A single HEAD request to releases/latest is
 // performed; nothing is downloaded or installed, and no identifier is sent.
 #include <winhttp.h>
 #include <limits>
@@ -143,4 +143,50 @@ UpdateInfo CheckForUpdate() {
     if (path.empty()) return {};
     return FromReleaseTag(LatestTagFromLocation(UpdateRedirectLocation(L"github.com", path)));
 }
+
+// One owned worker. Results stay in this object and are polled by the UI,
+// so closing a dialog cannot leave a pointer in a destroyed window's queue.
+class UpdateChecks {
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    bool stop_ = false, pending_ = false;
+    unsigned long long ticket_ = 0;
+    std::unique_ptr<UpdateInfo> result_;
+    std::function<UpdateInfo()> check_;
+    std::thread thread_;
+    void Run() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            wake_.wait(lock, [this] { return stop_ || pending_; });
+            if (stop_) return;
+            auto ticket = ticket_; pending_ = false;
+            lock.unlock();
+            auto result = std::make_unique<UpdateInfo>();
+            try { *result = check_(); } catch (...) {}
+            lock.lock();
+            if (!stop_ && ticket == ticket_) result_ = std::move(result);
+        }
+    }
+public:
+    explicit UpdateChecks(std::function<UpdateInfo()> check = CheckForUpdate)
+        : check_(std::move(check)), thread_([this] { Run(); }) {}
+    ~UpdateChecks() {
+        { std::lock_guard<std::mutex> lock(mutex_); stop_ = true; }
+        wake_.notify_one();
+        thread_.join();
+    }
+    unsigned long long Start() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++ticket_; result_.reset(); pending_ = true; wake_.notify_one();
+        return ticket_;
+    }
+    void Cancel(unsigned long long ticket) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (ticket == ticket_) { ++ticket_; pending_ = false; result_.reset(); }
+    }
+    std::unique_ptr<UpdateInfo> Take(unsigned long long ticket) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return ticket == ticket_ ? std::move(result_) : nullptr;
+    }
+};
 } // namespace

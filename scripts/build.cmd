@@ -45,6 +45,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX t
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX tools\preferences-test.cpp /Fo:build\preferences-test.obj /Fe:build\preferences-test.exe
 if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX tools\update-test.cpp /Fo:build\update-test.obj /Fe:build\update-test.exe /link winhttp.lib
+if errorlevel 1 exit /b 1
 echo Compilacion completada: build\Chucao.exe
 exit /b 0
 
