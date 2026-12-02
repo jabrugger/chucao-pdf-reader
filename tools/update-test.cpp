@@ -12,6 +12,11 @@
 #include "../src/updater.h"
 int main() {
     try {
+        auto detected = FromReleaseTag(L"v9.9.9");
+        if (!detected.newer || detected.url != std::wstring(CHUCAO_WIDE(CHUCAO_REPOSITORY)) + L"/releases/tag/v9.9.9")
+            throw std::runtime_error("update link must target the detected release");
+        if (!FromReleaseTag(L"invalid/tag").url.empty())
+            throw std::runtime_error("invalid tag must not produce a release link");
         std::mutex mutex;
         std::condition_variable wake;
         bool started = false, release = false;

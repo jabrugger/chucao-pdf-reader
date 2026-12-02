@@ -20,6 +20,9 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 
 ## Próxima tanda, en orden
 
+- [x] Abrir desde el aviso la página del tag detectado, con prueba de regresión.
+  El listado general de GitHub puede omitir una versión que sí responde en latest.
+
 - [x] Corregir el resaltado del índice cuando varias secciones comparten página:
   comparar la posición visual del destino, también con marcadores desordenados,
   rotación y recorte. Validado localmente con el PDF real de OpenCode (7 entradas,

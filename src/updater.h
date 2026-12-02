@@ -86,9 +86,9 @@ std::wstring LatestTagFromLocation(const std::wstring& location) {
 
 UpdateInfo FromReleaseTag(const std::wstring& tag) {
     UpdateInfo info;
-    info.url = std::wstring(CHUCAO_WIDE(CHUCAO_REPOSITORY)) + L"/releases";
     int parsed[3]{};
     if (tag.empty() || !ParseVersionTriple(tag, parsed)) return info;
+    info.url = std::wstring(CHUCAO_WIDE(CHUCAO_REPOSITORY)) + L"/releases/tag/" + tag;
     info.checked = true;
     info.latest = tag;
     info.newer = VersionNewer(tag, CHUCAO_WIDE(CHUCAO_VERSION_STRING));

@@ -13,7 +13,9 @@ actualizaciones al abrir**. No descarga ni instala nada y no envía telemetría.
   tag publicado con `CHUCAO_VERSION_STRING`. Esto evita el límite de 60 req/h sin
   autenticar de `api.github.com`.
 - Si hay una versión superior, aparece un aviso con botón que abre la página de
-  releases en el navegador predeterminado (reutiliza la lógica de enlaces web).
+  la versión detectada en el navegador predeterminado (reutiliza la lógica de enlaces web).
+  Se usa `/releases/tag/<tag>` para evitar depender de que el listado general
+  de GitHub ya muestre la publicación.
 - En el chequeo automático al abrir, cualquier fallo (sin red, DNS, TLS, HTTP
   404/429, timeout o respuesta inválida) es silencioso; en **Buscar ahora**, se
   informa en el diálogo si estás al día o si no se pudo comprobar. El `HEAD` tiene
