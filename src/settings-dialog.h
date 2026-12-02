@@ -124,7 +124,8 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         if (HFONT font = reinterpret_cast<HFONT>(SendMessageW(item->hwndItem, WM_GETFONT, 0, 0))) SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT);
         bool disabled = (item->itemState & ODS_DISABLED) != 0;
-        COLORREF linkColor = disabled ? UiTheme().muted : UiTheme().accent;
+        bool hovered = GetPropW(item->hwndItem, L"ChucaoLinkHover") != nullptr;
+        COLORREF linkColor = disabled ? UiTheme().muted : hovered ? UiTheme().ink : UiTheme().accent;
         SetTextColor(dc, linkColor);
         std::wstring label = Text(item->hwndItem);
         RECT text = rect; text.left += app->D(2); text.right -= app->D(2);
@@ -150,11 +151,12 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         auto info = app->updateChecks->Take(app->manualUpdateTicket);
         if (!info) return TRUE;
         KillTimer(dialog, 1);
+        app->manualUpdateTicket = 0;
         if (HWND button = GetDlgItem(dialog, IDC_SETTINGS_CHECK_NOW)) {
             EnableWindow(button, TRUE);
             InvalidateRect(button, nullptr, FALSE);
         }
-        if (!info || !info->checked) {
+        if (!info->checked) {
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudo comprobar si hay actualizaciones.");
         } else if (info->newer) {
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, (L"Hay una nueva versión disponible (" + info->latest + L").").c_str());
@@ -257,7 +259,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             ApplyWindowTheme(dialog, UiDark());
             // This small modal dialog does need its background erased with the new palette;
             // the main window's redraw (which must not erase) is handled in ApplyPalette.
-            RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         };
         if (id == IDC_SETTINGS_THEME_SYSTEM || id == IDC_SETTINGS_THEME_LIGHT || id == IDC_SETTINGS_THEME_DARK) {
             if (HIWORD(wp) == BN_CLICKED)

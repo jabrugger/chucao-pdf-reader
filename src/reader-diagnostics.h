@@ -191,6 +191,26 @@
         settings = SettingsStore(settingsFile).Read();
         ok = ok && settings.has_value() && settings->dark;
         SaveTestImage(benchmarkReport + L".dark.bmp");
+        HWND options = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this));
+        ok = ok && options != nullptr;
+        if (options) {
+            for (int id : {IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
+                HWND link = GetDlgItem(options, id);
+                SendMessageW(link, WM_MOUSEMOVE, 0, 0);
+                ok = ok && GetPropW(link, L"ChucaoLinkHover") != nullptr;
+                SendMessageW(link, WM_SETCURSOR, reinterpret_cast<WPARAM>(link), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+                ok = ok && GetCursor() == LoadCursorW(nullptr, IDC_HAND);
+                SaveTestImage(benchmarkReport + L".link-" + std::to_wstring(id) + L".bmp", options);
+                SendMessageW(link, WM_MOUSELEAVE, 0, 0);
+                ok = ok && GetPropW(link, L"ChucaoLinkHover") == nullptr;
+            }
+            for (int id : {IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK, IDC_SETTINGS_THEME_LIGHT}) {
+                SendMessageW(options, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(options, id)));
+                ok = ok && UiDark() == (id == IDC_SETTINGS_THEME_DARK);
+            }
+            SaveTestImage(benchmarkReport + L".options-light.bmp", options);
+            DestroyWindow(options);
+        }
         BenchmarkResult(ok);
     }
 

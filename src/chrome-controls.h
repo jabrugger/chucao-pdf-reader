@@ -122,6 +122,21 @@ LRESULT CALLBACK OutlineTreeProc(HWND window, UINT message, WPARAM wp, LPARAM lp
 }
 
 LRESULT CALLBACK FlatButtonProc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    int id = GetDlgCtrlID(window);
+    bool link = id == IDC_SETTINGS_CHECK_NOW || id == IDC_SETTINGS_DEFAULTAPPS || id == IDC_SETTINGS_CLEAR;
+    if (link && message == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && IsWindowEnabled(window)) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE;
+    }
+    if (link && message == WM_MOUSEMOVE && IsWindowEnabled(window) && !GetPropW(window, L"ChucaoLinkHover")) {
+        SetPropW(window, L"ChucaoLinkHover", reinterpret_cast<HANDLE>(1));
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+        TrackMouseEvent(&track);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+    if (link && (message == WM_MOUSELEAVE || message == WM_ENABLE || message == WM_NCDESTROY)) {
+        RemovePropW(window, L"ChucaoLinkHover");
+        if (message != WM_NCDESTROY) InvalidateRect(window, nullptr, FALSE);
+    }
     if (message == WM_NCCALCSIZE || message == WM_NCPAINT) return 0;
     if (message == WM_ERASEBKGND) return 1;
     if (message == WM_NCDESTROY) RemoveWindowSubclass(window, FlatButtonProc, 1);

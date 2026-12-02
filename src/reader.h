@@ -458,7 +458,8 @@ public:
         paletteReady = true;
         if (!window) { applyingPalette = false; return; }
         // One final invalidation; no RDW_ERASE, which is what produced the flash.
-        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+        if (outlineWasVisible) RedrawWindow(outlineWindow, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
         applyingPalette = false;
     }
     void LoadTheme() {

@@ -20,6 +20,19 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 
 ## Próxima tanda, en orden
 
+Revisar las [issues abiertas de GitHub](https://github.com/jabrugger/chucao-pdf-reader/issues)
+antes de cada tanda y registrar allí las correcciones y su validación.
+
+- [x] Issue #1: cursor de mano y respuesta de color en los enlaces de Opciones.
+  Verificado con el diagnóstico de temas y capturas de las tres acciones.
+- [ ] Issue #2: confirmar visualmente en Windows 10 el repintado de títulos.
+  Implementada la invalidación del marco tras reactivar el repintado, tanto en
+  el lector como en Opciones. Probado el ciclo claro/oscuro/claro; falta la
+  validación del marco nativo en el entorno reportado.
+- [x] Limpiar mensajes antiguos del actualizador y reiniciar el ticket manual
+  al recibir el resultado. La espera del hilo sigue al final del proceso para
+  que no demore la destrucción de la ventana.
+
 - [x] Abrir desde el aviso la página del tag detectado, con prueba de regresión.
   El listado general de GitHub puede omitir una versión que sí responde en latest.
 
