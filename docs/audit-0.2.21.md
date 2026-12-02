@@ -27,3 +27,6 @@ Los logs locales se guardan en test-results/audit-*.log.
 
 El ZIP se abre, renderiza y muestra Acerca de. El instalador se compila localmente.
 La instalación y desinstalación en otra PC continúa como validación manual.
+
+GitHub Actions pasó en el commit 9cf6eb6. Release publicado como v0.2.21,
+con instalador y ZIP portable.

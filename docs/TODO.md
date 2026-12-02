@@ -15,7 +15,8 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Extraer los métodos de diagnóstico y las opciones de diagnóstico de los archivos principales.
 - [x] Incorporar todas las pruebas de consola al CI y registrar la suite en CTest.
 - [x] Validar consola, lector y paquete 0.2.21.
-- [ ] Publicar 0.2.21 tras verificar GitHub Actions.
+- [x] Publicar 0.2.21 tras verificar CTest y GitHub Actions.
+  Evidencia: [audit-0.2.21.md](audit-0.2.21.md).
 
 ## Próxima tanda, en orden
 
