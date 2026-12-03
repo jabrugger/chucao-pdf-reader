@@ -197,24 +197,82 @@
         ok = ok && options != nullptr;
         if (options) {
             if (!IsInstalledCopy()) ok = ok && !SettingChecked(options, IDC_SETTINGS_AUTO_UPDATE);
+            std::wstring helpChecks;
+            auto checkHelp = [&](bool value, const wchar_t* name) {
+                ok = value && ok;
+                helpChecks += std::wstring(name) + (value ? L": OK\n" : L": FAIL\n");
+            };
             HWND help = reinterpret_cast<HWND>(GetPropW(options, L"ChucaoSettingsHelp"));
-            ok = ok && help && SendMessageW(help, TTM_GETTOOLCOUNT, 0, 0) == 6;
+            checkHelp(help && SendMessageW(help, TTM_GETTOOLCOUNT, 0, 0) == 6, L"six help tools registered");
+            checkHelp(!IsWindowVisible(help) && !GetPropW(options, L"ChucaoActiveHelp"), L"hidden when Options opens");
             for (int id = IDC_SETTINGS_HELP_THEME; id <= IDC_SETTINGS_HELP_AUTO_UPDATE; ++id) {
                 HWND button = GetDlgItem(options, id);
                 HWND target = reinterpret_cast<HWND>(GetPropW(button, L"ChucaoHelpTarget"));
                 RECT optionBounds{}, helpBounds{};
                 GetWindowRect(target, &optionBounds); GetWindowRect(button, &helpBounds);
-                ok = ok && target && optionBounds.top == helpBounds.top && optionBounds.bottom == helpBounds.bottom;
+                checkHelp(target && optionBounds.top == helpBounds.top && optionBounds.bottom == helpBounds.bottom, L"help aligned with option");
                 SendMessageW(button, WM_MOUSEMOVE, 0, 0);
-                ok = ok && GetPropW(button, L"ChucaoHelpHover") != nullptr;
+                checkHelp(GetPropW(button, L"ChucaoHelpHover") != nullptr, L"mouse enters help");
                 wchar_t helpText[512]{};
                 TOOLINFOW tool{sizeof(tool)}; tool.hwnd = options; tool.uId = reinterpret_cast<UINT_PTR>(button);
                 tool.lpszText = helpText;
-                ok = ok && SendMessageW(help, TTM_GETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&tool)) != 0;
-                ok = ok && helpText[0];
+                checkHelp(SendMessageW(help, TTM_GETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&tool)) != 0, L"tooltip metadata available");
+                checkHelp(helpText[0], L"help text available");
                 SendMessageW(button, WM_MOUSELEAVE, 0, 0);
-                ok = ok && GetPropW(button, L"ChucaoHelpHover") == nullptr;
+                checkHelp(GetPropW(button, L"ChucaoHelpHover") == nullptr, L"mouse leaves help");
+                SetFocus(button);
+                checkHelp(GetFocus() == button && IsWindowVisible(help), L"keyboard focus opens tooltip");
+                SendMessageW(button, WM_MOUSELEAVE, 0, 0);
+                checkHelp(GetFocus() == button && !IsWindowVisible(help), L"mouse leave hides even with focus");
+                SetFocus(GetDlgItem(options, IDC_SETTINGS_THEME_DARK));
+                SetFocus(button);
+                checkHelp(IsWindowVisible(help), L"keyboard refocus opens tooltip");
+                SetFocus(GetDlgItem(options, IDC_SETTINGS_THEME_DARK));
+                checkHelp(!IsWindowVisible(help), L"focus change hides tooltip");
+                SetFocus(button);
+                MSG escape{}; escape.hwnd = button; escape.message = WM_KEYDOWN; escape.wParam = VK_ESCAPE;
+                checkHelp(IsDialogMessageW(options, &escape) != 0, L"Escape handled by dialog navigation");
+                checkHelp(IsWindow(options) && !IsWindowVisible(help), L"Escape hides tooltip and keeps dialog open");
+                SetFocus(GetDlgItem(options, IDC_SETTINGS_THEME_DARK));
+                if (id == IDC_SETTINGS_HELP_THEME) {
+                    // The simulated hover above can queue a real mouse-leave
+                    // notification because the physical pointer is elsewhere.
+                    TRACKMOUSEEVENT cancel{sizeof(cancel), TME_CANCEL | TME_LEAVE, button, 0};
+                    TrackMouseEvent(&cancel);
+                    MSG leave{};
+                    while (PeekMessageW(&leave, button, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) {}
+                }
+                SetFocus(button);
+                if (id == IDC_SETTINGS_HELP_THEME) {
+                    checkHelp(IsWindowVisible(help), L"real timeout begins with visible tooltip");
+                    auto timerStarted = GetTickCount64();
+                    auto deadline = timerStarted + 6500;
+                    while (IsWindowVisible(help) && GetTickCount64() < deadline) {
+                        MSG pending{};
+                        while (PeekMessageW(&pending, nullptr, 0, 0, PM_REMOVE)) {
+                            TranslateMessage(&pending); DispatchMessageW(&pending);
+                        }
+                        Sleep(10);
+                    }
+                    checkHelp(GetTickCount64() - timerStarted >= 4500, L"real five-second timer elapsed");
+                } else SendMessageW(button, WM_TIMER, 1, 0);
+                checkHelp(!IsWindowVisible(help), L"timeout hides tooltip");
+                SetFocus(GetDlgItem(options, IDC_SETTINGS_THEME_DARK));
+                SetFocus(button);
+                SendMessageW(options, WM_ACTIVATE, WA_INACTIVE, 0);
+                checkHelp(!IsWindowVisible(help), L"deactivation hides tooltip");
+                SetFocus(GetDlgItem(options, IDC_SETTINGS_THEME_DARK));
             }
+            HANDLE checkFile = CreateFileW((benchmarkReport + L".help-checks.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (checkFile != INVALID_HANDLE_VALUE) {
+                auto data = Utf8(helpChecks); DWORD written = 0;
+                WriteFile(checkFile, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+                CloseHandle(checkFile);
+            }
+            RECT defaults{}, checkNow{};
+            GetWindowRect(GetDlgItem(options, IDC_SETTINGS_DEFAULTAPPS), &defaults);
+            GetWindowRect(GetDlgItem(options, IDC_SETTINGS_CHECK_NOW), &checkNow);
+            ok = ok && defaults.left == checkNow.left;
             for (int id : {IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
                 HWND link = GetDlgItem(options, id);
                 SendMessageW(link, WM_MOUSEMOVE, 0, 0);

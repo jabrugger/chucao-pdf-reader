@@ -114,3 +114,11 @@ guardada se conserva al cambiar otros ajustes.
 
 El diagnóstico comprueba las seis ayudas, el estado portable y la conservación
 de esa preferencia. Genera capturas de Opciones en claro y oscuro.
+
+Las ayudas no se abren al mostrar Opciones. Se cierran al salir con el mouse,
+cambiar el foco, pulsar Escape o desactivar la ventana. Una ayuda enfocada
+desaparece a los cinco segundos. La prueba verifica la visibilidad real de la
+ventana del tooltip, incluida la salida del mouse con el foco todavía en el
+icono, y espera el temporizador real en la ayuda de tema. El foco inicial está
+en el tema seleccionado. Las dos acciones de la columna derecha comparten el
+mismo inicio horizontal.

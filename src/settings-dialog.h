@@ -6,13 +6,19 @@ void ShowSettingsHelp(HWND button, bool show) {
     HWND dialog = GetParent(button);
     HWND tooltip = reinterpret_cast<HWND>(GetPropW(dialog, L"ChucaoSettingsHelp"));
     if (!tooltip) return;
+    KillTimer(button, 1);
+    if (!show && GetPropW(dialog, L"ChucaoActiveHelp") != button) return;
     TOOLINFOW tool{sizeof(tool)}; tool.hwnd = dialog;
+    tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
     tool.uId = reinterpret_cast<UINT_PTR>(button);
     if (show) {
+        SetPropW(dialog, L"ChucaoActiveHelp", button);
+        SetTimer(button, 1, 5000, nullptr);
         RECT bounds{}; GetWindowRect(button, &bounds);
         SendMessageW(tooltip, TTM_TRACKPOSITION, 0, MAKELPARAM(bounds.left, bounds.bottom + 6));
     }
     SendMessageW(tooltip, TTM_TRACKACTIVATE, show, reinterpret_cast<LPARAM>(&tool));
+    if (!show) RemovePropW(dialog, L"ChucaoActiveHelp");
 }
 LRESULT CALLBACK SettingsHelpProc(HWND button, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     if (message == WM_MOUSEMOVE) {
@@ -25,11 +31,19 @@ LRESULT CALLBACK SettingsHelpProc(HWND button, UINT message, WPARAM wp, LPARAM l
     if (message == WM_SETFOCUS) { ShowSettingsHelp(button, true); InvalidateRect(button, nullptr, FALSE); }
     if (message == WM_KILLFOCUS || message == WM_MOUSELEAVE) {
         if (message == WM_MOUSELEAVE) RemovePropW(button, L"ChucaoHelpHover");
-        if (message == WM_KILLFOCUS || GetFocus() != button) ShowSettingsHelp(button, false);
+        ShowSettingsHelp(button, false);
         InvalidateRect(button, nullptr, FALSE);
     }
     if (message == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
+    if (message == WM_TIMER && wp == 1) { ShowSettingsHelp(button, false); return 0; }
+    if (message == WM_GETDLGCODE && lp) {
+        auto key = reinterpret_cast<MSG*>(lp);
+        if (key->message == WM_KEYDOWN && key->wParam == VK_ESCAPE &&
+            GetPropW(GetParent(button), L"ChucaoActiveHelp") == button) return DLGC_WANTMESSAGE;
+    }
+    if (message == WM_KEYDOWN && wp == VK_ESCAPE) { ShowSettingsHelp(button, false); return 0; }
     if (message == WM_NCDESTROY) {
+        KillTimer(button, 1);
         RemovePropW(button, L"ChucaoHelpHover"); RemovePropW(button, L"ChucaoHelpTarget"); RemoveWindowSubclass(button, SettingsHelpProc, 1);
     }
     return DefSubclassProc(button, message, wp, lp);
@@ -72,7 +86,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             InvalidateRect(button, nullptr, FALSE);
         }
         syncAutoUpdate(dialog);
-        HWND help = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP | TTS_BALLOON,
+        HWND help = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP | TTS_BALLOON | TTS_NOANIMATE | TTS_NOFADE,
             CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, dialog, nullptr, GetModuleHandleW(nullptr), nullptr);
         SetPropW(dialog, L"ChucaoSettingsHelp", help);
         SendMessageW(help, TTM_SETMAXTIPWIDTH, 0, app->D(290));
@@ -117,9 +131,15 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         RECT owner{}, bounds{}; GetWindowRect(app->window, &owner); GetWindowRect(dialog, &bounds);
         SetWindowPos(dialog, nullptr, owner.left + ((owner.right - owner.left) - (bounds.right - bounds.left)) / 2,
             owner.top + ((owner.bottom - owner.top) - (bounds.bottom - bounds.top)) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        return TRUE;
+        SetFocus(GetDlgItem(dialog, app->followSystemTheme ? IDC_SETTINGS_THEME_SYSTEM :
+            app->darkTheme ? IDC_SETTINGS_THEME_DARK : IDC_SETTINGS_THEME_LIGHT));
+        return FALSE;
     }
     if (!app) return FALSE;
+    if (message == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) {
+        HWND active = reinterpret_cast<HWND>(GetPropW(dialog, L"ChucaoActiveHelp"));
+        if (active) ShowSettingsHelp(active, false);
+    }
     // The dialog paints its own background with the current palette. Relying on the
     // default erase made the dialog keep the old (dark) background after switching
     // to light, while its children repainted light.
@@ -268,6 +288,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         return TRUE;
     }
     if (message == WM_DESTROY) {
+        RemovePropW(dialog, L"ChucaoActiveHelp");
         HWND help = reinterpret_cast<HWND>(RemovePropW(dialog, L"ChucaoSettingsHelp"));
         if (help) DestroyWindow(help);
         KillTimer(dialog, 1);

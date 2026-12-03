@@ -20,6 +20,11 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 
 ## Próxima tanda, en orden
 
+- [x] Evitar ayudas abiertas permanentemente: foco inicial en el tema seleccionado,
+  cierre al salir del icono, cambiar foco, pulsar Escape, desactivar Opciones o
+  transcurrir cinco segundos. Comprobada la visibilidad real del tooltip en las
+  seis ayudas. «Buscar ahora» alineado con «Aplicaciones predeterminadas».
+
 - [x] Compactar Opciones: ayudas breves en botones «?» con tooltip al pasar el
   mouse o enfocar con teclado; enlace de Windows junto a la asociación de PDF.
   Eliminados los párrafos técnicos y la explicación anticipada del instalador.
