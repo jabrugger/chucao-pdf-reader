@@ -54,6 +54,12 @@ nada, aunque Ctrl+O y el resto del lector siguieran funcionando.
   sin permiso. El instalador registra siempre `Chucao.PDF`, `OpenWithProgids` y
   `RegisteredApplications` / `Capabilities` para que Chucao aparezca en «Abrir con»
   y en **Aplicaciones predeterminadas** de Windows 10/11 aunque no se marque la tarea.
+- **Activar la actualización automática de nuevas versiones**: desmarcada por
+  defecto. Si el usuario la marca en el asistente, deja activadas tanto
+  *Buscar actualizaciones al abrir* (`updates=1`) como *Descargar e instalar
+  automáticamente* (`auto_update=1`) en `%LOCALAPPDATA%\ChucaoPDFReader\settings.dat`,
+  conservando el resto de las preferencias si el archivo ya existía. En
+  actualizaciones silenciosas (`/SILENT`) no modifica `settings.dat`.
 - **Acceso directo en el escritorio**: también opcional.
 - El menú Inicio y el desinstalador se crean siempre.
 

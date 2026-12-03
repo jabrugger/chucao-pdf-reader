@@ -38,6 +38,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "associatepdf"; Description: "Abrir los archivos PDF con Chucao"; GroupDescription: "Integración con Windows:"; Flags: unchecked
+Name: "autoupdate"; Description: "Activar la actualización automática de nuevas versiones"; GroupDescription: "Actualizaciones:"; Flags: unchecked
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -96,6 +97,68 @@ begin
   SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
 end;
 
+procedure EnableAutoUpdateSettings;
+var
+  SettingsDir, SettingsFile, FirstLine, Content: String;
+  Lines: TArrayOfString;
+  I: Integer;
+  HasUpdates, HasAutoUpdate, ValidExisting: Boolean;
+begin
+  SettingsDir := ExpandConstant('{localappdata}\ChucaoPDFReader');
+  SettingsFile := SettingsDir + '\settings.dat';
+  ForceDirectories(SettingsDir);
+  ValidExisting := False;
+  if FileExists(SettingsFile) and LoadStringsFromFile(SettingsFile, Lines) and (GetArrayLength(Lines) >= 2) then
+  begin
+    FirstLine := Lines[0];
+    if (Length(FirstLine) >= 3) and (Ord(FirstLine[1]) = $EF) and (Ord(FirstLine[2]) = $BB) and (Ord(FirstLine[3]) = $BF) then
+      Delete(FirstLine, 1, 3);
+    if Trim(FirstLine) = 'ChucaoSettings 1' then
+    begin
+      ValidExisting := True;
+      Lines[0] := 'ChucaoSettings 1';
+      HasUpdates := False;
+      HasAutoUpdate := False;
+      for I := 1 to GetArrayLength(Lines) - 1 do
+      begin
+        if Pos('updates=', Trim(Lines[I])) = 1 then
+        begin
+          Lines[I] := 'updates=1';
+          HasUpdates := True;
+        end
+        else if Pos('auto_update=', Trim(Lines[I])) = 1 then
+        begin
+          Lines[I] := 'auto_update=1';
+          HasAutoUpdate := True;
+        end;
+      end;
+      Content := '';
+      for I := 0 to GetArrayLength(Lines) - 1 do
+      begin
+        if Trim(Lines[I]) <> '' then
+          Content := Content + Trim(Lines[I]) + #10;
+      end;
+      if not HasUpdates then
+        Content := Content + 'updates=1' + #10;
+      if not HasAutoUpdate then
+        Content := Content + 'auto_update=1' + #10;
+      SaveStringToFile(SettingsFile, Content, False);
+    end;
+  end;
+  if not ValidExisting then
+  begin
+    Content :=
+      'ChucaoSettings 1' + #10 +
+      'theme=light' + #10 +
+      'restore=0' + #10 +
+      'outline=1' + #10 +
+      'updates=1' + #10 +
+      'auto_update=1' + #10 +
+      'updates_last=0' + #10;
+    SaveStringToFile(SettingsFile, Content, False);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ProgId: String;
@@ -104,6 +167,8 @@ begin
   if CurStep = ssPostInstall then
   begin
     NotifyAssociations;
+    if WizardIsTaskSelected('autoupdate') and not WizardSilent then
+      EnableAutoUpdateSettings;
     if WizardIsTaskSelected('associatepdf') and not WizardSilent then
     begin
       if RegQueryStringValue(HKCU,
