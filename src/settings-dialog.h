@@ -39,6 +39,9 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     auto syncAutoUpdate = [&](HWND dlg) {
         bool installed = IsInstalledCopy();
         bool enabled = installed && SettingChecked(dlg, IDC_SETTINGS_UPDATES);
+        SetSettingChecked(dlg, IDC_SETTINGS_AUTO_UPDATE, enabled && app->autoUpdate);
+        SetWindowTextW(GetDlgItem(dlg, IDC_SETTINGS_AUTO_UPDATE),
+            installed ? L"Actualizar automáticamente" : L"Actualizar automáticamente (solo instalada)");
         if (HWND control = GetDlgItem(dlg, IDC_SETTINGS_AUTO_UPDATE)) {
             EnableWindow(control, enabled ? TRUE : FALSE);
             InvalidateRect(control, nullptr, FALSE);
@@ -52,9 +55,9 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         SetSettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE, app->autoUpdate);
         SetSettingChecked(dialog, IDC_SETTINGS_ASSOCIATE,
             AssociationState(FileAssociationTarget{}) == FileAssociationState::Default);
-        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_RESTORE), L"Reabrir los PDF de la última sesión");
-        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_OUTLINE), L"Mostrar el índice al abrir un PDF");
-        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_UPDATES), L"Buscar actualizaciones al abrir");
+        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_RESTORE), L"Reabrir última sesión");
+        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_OUTLINE), L"Mostrar el índice");
+        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_UPDATES), L"Buscar actualizaciones");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE), L"Actualizar automáticamente");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_ASSOCIATE), L"Abrir los PDF con Chucao");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_THEME_SYSTEM), L"Tema igual que el sistema");
@@ -79,15 +82,30 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             {IDC_SETTINGS_HELP_THEME, L"Ayuda sobre el tema", L"Sistema usa el tema de Windows."},
             {IDC_SETTINGS_HELP_RESTORE, L"Ayuda sobre la última sesión", L"Retoma tus PDF donde los dejaste al abrir Chucao."},
             {IDC_SETTINGS_HELP_OUTLINE, L"Ayuda sobre el índice", L"También podés mostrarlo con Ctrl+B o desde el borde izquierdo."},
-            {IDC_SETTINGS_HELP_ASSOCIATE, L"Ayuda para abrir PDF con Chucao", L"Si Windows pide que elijas una aplicación, usá Configurar."},
-            {IDC_SETTINGS_HELP_UPDATES, L"Ayuda sobre las actualizaciones", L"Te avisa cuando hay una nueva versión de Chucao."},
-            {IDC_SETTINGS_HELP_AUTO_UPDATE, L"Ayuda sobre la actualización automática", L"Descarga la nueva versión por vos. Disponible en la versión instalada, con la búsqueda de actualizaciones activada."},
-            {IDC_SETTINGS_HELP_CLEAR, L"Ayuda sobre los recientes", L"Borra la lista de recientes y las posiciones de lectura guardadas."}
+            {IDC_SETTINGS_HELP_ASSOCIATE, L"Ayuda para abrir PDF con Chucao", L"Elegí Chucao para los PDF desde Aplicaciones predeterminadas."},
+            {IDC_SETTINGS_HELP_UPDATES, L"Ayuda sobre las actualizaciones", L"Busca nuevas versiones al abrir Chucao."},
+            {IDC_SETTINGS_HELP_AUTO_UPDATE, L"Ayuda sobre la actualización automática", L"Descarga la nueva versión por vos. Disponible en la versión instalada, con la búsqueda de actualizaciones activada."}
         };
         for (const auto& hint : hints) {
             HWND button = GetDlgItem(dialog, hint.id);
             SetWindowTheme(button, L"", L"");
             SetWindowSubclass(button, SettingsHelpProc, 1, 0);
+            const int targets[] = {0, IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_AUTO_UPDATE};
+            int target = targets[hint.id - IDC_SETTINGS_HELP_THEME];
+            if (target) {
+                HWND option = GetDlgItem(dialog, target);
+                RECT bounds{}; GetWindowRect(option, &bounds);
+                MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&bounds), 2);
+                HDC dc = GetDC(option);
+                auto old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(option, WM_GETFONT, 0, 0)));
+                SIZE size{}; auto label = Text(option);
+                GetTextExtentPoint32W(dc, label.c_str(), static_cast<int>(label.size()), &size);
+                SelectObject(dc, old); ReleaseDC(option, dc);
+                // The checkbox renderer reserves 25 logical pixels before the label.
+                int x = bounds.left + app->D(25) + size.cx + app->D(5);
+                SetWindowPos(button, nullptr, x, bounds.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+
             SetAccessibleName(button, hint.name);
             TOOLINFOW tool{sizeof(tool)}; tool.hwnd = dialog;
             tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
@@ -116,18 +134,28 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_DRAWITEM) {
         auto item = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
         if (!item) return FALSE;
-        if (item->CtlID >= IDC_SETTINGS_HELP_THEME && item->CtlID <= IDC_SETTINGS_HELP_CLEAR) {
+        if (item->CtlID >= IDC_SETTINGS_HELP_THEME && item->CtlID <= IDC_SETTINGS_HELP_AUTO_UPDATE) {
             HDC dc = item->hDC; RECT rect = item->rcItem;
             FillRect(dc, &rect, UiBackgroundBrush());
             bool active = GetPropW(item->hwndItem, L"ChucaoHelpHover") || (item->itemState & ODS_FOCUS);
             COLORREF ink = active ? UiTheme().accent : UiTheme().muted;
-            int saved = SaveDC(dc);
-            SelectObject(dc, GetStockObject(DC_PEN)); SetDCPenColor(dc, ink);
-            SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
-            InflateRect(&rect, -app->D(2), -app->D(2)); Ellipse(dc, rect.left, rect.top, rect.right, rect.bottom);
-            SelectObject(dc, app->font); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, ink);
-            DrawTextW(dc, L"?", 1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            RestoreDC(dc, saved); return TRUE;
+            Gdiplus::Graphics graphics(dc);
+            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+            float diameter = static_cast<float>(app->D(13));
+            float x = (rect.left + rect.right - diameter) / 2.0f;
+            float y = (rect.top + rect.bottom - diameter) / 2.0f;
+            Gdiplus::Pen pen(UiDraw::Color(ink), std::max(1.0f, app->D(10) / 10.0f));
+            graphics.DrawEllipse(&pen, x, y, diameter, diameter);
+            Gdiplus::FontFamily family(L"Segoe UI");
+            Gdiplus::Font font(&family, static_cast<float>(app->D(10)), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            Gdiplus::SolidBrush brush(UiDraw::Color(ink));
+            Gdiplus::StringFormat format;
+            format.SetAlignment(Gdiplus::StringAlignmentCenter);
+            format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            Gdiplus::RectF label(x, y, diameter, diameter);
+            graphics.DrawString(L"?", 1, &font, label, &format, &brush);
+            return TRUE;
         }
         if (item->CtlID == IDC_SETTINGS_RESTORE || item->CtlID == IDC_SETTINGS_OUTLINE ||
             item->CtlID == IDC_SETTINGS_UPDATES || item->CtlID == IDC_SETTINGS_AUTO_UPDATE ||
@@ -254,7 +282,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     }
     if (message == WM_COMMAND) {
         int id = LOWORD(wp);
-        if (id >= IDC_SETTINGS_HELP_THEME && id <= IDC_SETTINGS_HELP_CLEAR && HIWORD(wp) == BN_CLICKED) {
+        if (id >= IDC_SETTINGS_HELP_THEME && id <= IDC_SETTINGS_HELP_AUTO_UPDATE && HIWORD(wp) == BN_CLICKED) {
             ShowSettingsHelp(GetDlgItem(dialog, id), true); return TRUE;
         }
         if (id == IDOK || id == IDCANCEL) { EndDialog(dialog, id); return TRUE; }
@@ -299,7 +327,8 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             value.restoreSession = SettingChecked(dialog, IDC_SETTINGS_RESTORE);
             value.autoShowOutline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
             value.checkUpdates = SettingChecked(dialog, IDC_SETTINGS_UPDATES);
-            value.autoUpdate = SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE);
+            value.autoUpdate = IsWindowEnabled(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE)) ?
+                SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE) : app->autoUpdate;
             if (!app->ConfigureSettings() || !SettingsStore(app->settingsFile).Write(value)) {
                 SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
                 SetSettingChecked(dialog, IDC_SETTINGS_OUTLINE, app->autoShowOutline);
@@ -328,7 +357,8 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             value.restoreSession = SettingChecked(dialog, IDC_SETTINGS_RESTORE);
             value.autoShowOutline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
             value.checkUpdates = SettingChecked(dialog, IDC_SETTINGS_UPDATES);
-            value.autoUpdate = SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE);
+            value.autoUpdate = IsWindowEnabled(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE)) ?
+                SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE) : app->autoUpdate;
             if (!app->ConfigureSettings() || !SettingsStore(app->settingsFile).Write(value)) {
                 for (int themeId : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK})
                     InvalidateRect(GetDlgItem(dialog, themeId), nullptr, FALSE);

@@ -191,12 +191,15 @@
         settings = SettingsStore(settingsFile).Read();
         ok = ok && settings.has_value() && settings->dark;
         SaveTestImage(benchmarkReport + L".dark.bmp");
+        bool savedAutoUpdate = autoUpdate;
+        autoUpdate = true;
         HWND options = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this));
         ok = ok && options != nullptr;
         if (options) {
+            if (!IsInstalledCopy()) ok = ok && !SettingChecked(options, IDC_SETTINGS_AUTO_UPDATE);
             HWND help = reinterpret_cast<HWND>(GetPropW(options, L"ChucaoSettingsHelp"));
-            ok = ok && help && SendMessageW(help, TTM_GETTOOLCOUNT, 0, 0) == 7;
-            for (int id = IDC_SETTINGS_HELP_THEME; id <= IDC_SETTINGS_HELP_CLEAR; ++id) {
+            ok = ok && help && SendMessageW(help, TTM_GETTOOLCOUNT, 0, 0) == 6;
+            for (int id = IDC_SETTINGS_HELP_THEME; id <= IDC_SETTINGS_HELP_AUTO_UPDATE; ++id) {
                 HWND button = GetDlgItem(options, id);
                 SendMessageW(button, WM_MOUSEMOVE, 0, 0);
                 ok = ok && GetPropW(button, L"ChucaoHelpHover") != nullptr;
@@ -225,8 +228,10 @@
             SaveTestImage(benchmarkReport + L".options-light.bmp", options);
             SendMessageW(options, WM_COMMAND, MAKEWPARAM(IDC_SETTINGS_THEME_DARK, BN_CLICKED), 0);
             SaveTestImage(benchmarkReport + L".options-dark.bmp", options);
+            ok = ok && autoUpdate;
             DestroyWindow(options);
         }
+        autoUpdate = savedAutoUpdate;
         BenchmarkResult(ok);
     }
 

@@ -23,6 +23,8 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Compactar Opciones: ayudas breves en botones «?» con tooltip al pasar el
   mouse o enfocar con teclado; enlace de Windows junto a la asociación de PDF.
   Eliminados los párrafos técnicos y la explicación anticipada del instalador.
+  Iconos pequeños con suavizado junto a cada etiqueta, enlace «Aplicaciones
+  predeterminadas», etiquetas cortas y estado portable explícito.
 
 Revisar las [issues abiertas de GitHub](https://github.com/jabrugger/chucao-pdf-reader/issues)
 antes de cada tanda y registrar allí las correcciones y su validación.
