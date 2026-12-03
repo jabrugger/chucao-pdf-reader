@@ -99,8 +99,9 @@ Tras `WM_SETREDRAW`, el lector y Opciones invalidan también el marco con
 cerrar la issue #2.
 # Opciones compactas — 2026-12-03
 
-Las seis ayudas aparecen junto al texto de su opción. Los iconos se dibujan con
-GDI+ a 13 píxeles lógicos, con suavizado y escalado por DPI. Los tooltips se abren
+Las seis ayudas aparecen junto al texto de su opción. Los iconos son círculos
+rellenos con un signo de pregunta vectorial, inspirados en question-circle.
+Se centran respecto a la altura real de las letras y se escalan por DPI. Los tooltips se abren
 con mouse, foco de teclado o activación del botón.
 
 El enlace «Aplicaciones predeterminadas» abre la pantalla de Windows que indica
@@ -108,7 +109,7 @@ su nombre. No necesita una frase introductoria. El diálogo mide 300 × 216
 unidades, con etiquetas breves y sin ayuda adicional en «Borrar historial».
 
 La actualización automática se muestra desmarcada cuando no está disponible.
-En la versión portable la etiqueta aclara «solo instalada». La preferencia
+La ayuda de actualización automática explica su disponibilidad. La preferencia
 guardada se conserva al cambiar otros ajustes.
 
 El diagnóstico comprueba las seis ayudas, el estado portable y la conservación

@@ -24,7 +24,8 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
   mouse o enfocar con teclado; enlace de Windows junto a la asociación de PDF.
   Eliminados los párrafos técnicos y la explicación anticipada del instalador.
   Iconos pequeños con suavizado junto a cada etiqueta, enlace «Aplicaciones
-  predeterminadas», etiquetas cortas y estado portable explícito.
+  predeterminadas» y etiquetas cortas. Las ayudas usan círculo relleno vectorial
+  y comparten altura y centro óptico con cada etiqueta.
 
 Revisar las [issues abiertas de GitHub](https://github.com/jabrugger/chucao-pdf-reader/issues)
 antes de cada tanda y registrar allí las correcciones y su validación.

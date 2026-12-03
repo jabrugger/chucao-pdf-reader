@@ -30,7 +30,7 @@ LRESULT CALLBACK SettingsHelpProc(HWND button, UINT message, WPARAM wp, LPARAM l
     }
     if (message == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
     if (message == WM_NCDESTROY) {
-        RemovePropW(button, L"ChucaoHelpHover"); RemoveWindowSubclass(button, SettingsHelpProc, 1);
+        RemovePropW(button, L"ChucaoHelpHover"); RemovePropW(button, L"ChucaoHelpTarget"); RemoveWindowSubclass(button, SettingsHelpProc, 1);
     }
     return DefSubclassProc(button, message, wp, lp);
 }
@@ -40,8 +40,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         bool installed = IsInstalledCopy();
         bool enabled = installed && SettingChecked(dlg, IDC_SETTINGS_UPDATES);
         SetSettingChecked(dlg, IDC_SETTINGS_AUTO_UPDATE, enabled && app->autoUpdate);
-        SetWindowTextW(GetDlgItem(dlg, IDC_SETTINGS_AUTO_UPDATE),
-            installed ? L"Actualizar automáticamente" : L"Actualizar automáticamente (solo instalada)");
+
         if (HWND control = GetDlgItem(dlg, IDC_SETTINGS_AUTO_UPDATE)) {
             EnableWindow(control, enabled ? TRUE : FALSE);
             InvalidateRect(control, nullptr, FALSE);
@@ -90,7 +89,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             HWND button = GetDlgItem(dialog, hint.id);
             SetWindowTheme(button, L"", L"");
             SetWindowSubclass(button, SettingsHelpProc, 1, 0);
-            const int targets[] = {0, IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_AUTO_UPDATE};
+            const int targets[] = {IDC_SETTINGS_THEME_LABEL, IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_AUTO_UPDATE};
             int target = targets[hint.id - IDC_SETTINGS_HELP_THEME];
             if (target) {
                 HWND option = GetDlgItem(dialog, target);
@@ -102,8 +101,10 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 GetTextExtentPoint32W(dc, label.c_str(), static_cast<int>(label.size()), &size);
                 SelectObject(dc, old); ReleaseDC(option, dc);
                 // The checkbox renderer reserves 25 logical pixels before the label.
-                int x = bounds.left + app->D(25) + size.cx + app->D(5);
-                SetWindowPos(button, nullptr, x, bounds.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                int x = bounds.left + (hint.id == IDC_SETTINGS_HELP_THEME ? 0 : app->D(25)) + size.cx + app->D(5);
+                RECT helpBounds{}; GetClientRect(button, &helpBounds);
+                SetWindowPos(button, nullptr, x, bounds.top, helpBounds.right, bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                SetPropW(button, L"ChucaoHelpTarget", option);
             }
 
             SetAccessibleName(button, hint.name);
@@ -139,22 +140,36 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             FillRect(dc, &rect, UiBackgroundBrush());
             bool active = GetPropW(item->hwndItem, L"ChucaoHelpHover") || (item->itemState & ODS_FOCUS);
             COLORREF ink = active ? UiTheme().accent : UiTheme().muted;
+            int saved = SaveDC(dc);
+            HWND target = reinterpret_cast<HWND>(GetPropW(item->hwndItem, L"ChucaoHelpTarget"));
+            HFONT textFont = reinterpret_cast<HFONT>(SendMessageW(target, WM_GETFONT, 0, 0));
+            SelectObject(dc, textFont);
+            TEXTMETRICW textMetrics{}; GetTextMetricsW(dc, &textMetrics);
+            MAT2 identity{}; identity.eM11.value = identity.eM22.value = 1;
+            GLYPHMETRICS capital{};
+            GetGlyphOutlineW(dc, L'H', GGO_METRICS, &capital, 0, nullptr, &identity);
+            int baseline = rect.top + (rect.bottom - rect.top - textMetrics.tmHeight) / 2 + textMetrics.tmAscent;
+            int center = baseline - capital.gmptGlyphOrigin.y + static_cast<int>(capital.gmBlackBoxY) / 2;
+
+            RestoreDC(dc, saved);
             Gdiplus::Graphics graphics(dc);
             graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-            float diameter = static_cast<float>(app->D(13));
+            float diameter = static_cast<float>(app->D(14));
             float x = (rect.left + rect.right - diameter) / 2.0f;
-            float y = (rect.top + rect.bottom - diameter) / 2.0f;
-            Gdiplus::Pen pen(UiDraw::Color(ink), std::max(1.0f, app->D(10) / 10.0f));
-            graphics.DrawEllipse(&pen, x, y, diameter, diameter);
-            Gdiplus::FontFamily family(L"Segoe UI");
-            Gdiplus::Font font(&family, static_cast<float>(app->D(10)), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-            Gdiplus::SolidBrush brush(UiDraw::Color(ink));
-            Gdiplus::StringFormat format;
-            format.SetAlignment(Gdiplus::StringAlignmentCenter);
-            format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-            Gdiplus::RectF label(x, y, diameter, diameter);
-            graphics.DrawString(L"?", 1, &font, label, &format, &brush);
+            float y = center - diameter / 2.0f;
+            graphics.TranslateTransform(x, y);
+            graphics.ScaleTransform(diameter / 14.0f, diameter / 14.0f);
+            Gdiplus::SolidBrush circle(UiDraw::Color(ink));
+            Gdiplus::SolidBrush cutout(UiDraw::Color(UiTheme().bar));
+            graphics.FillEllipse(&circle, 0.0f, 0.0f, 14.0f, 14.0f);
+            Gdiplus::GraphicsPath question;
+            question.AddBezier(4.2f, 4.8f, 4.3f, 2.6f, 9.0f, 2.7f, 8.9f, 4.9f);
+            question.AddBezier(8.9f, 4.9f, 8.9f, 6.2f, 6.7f, 6.6f, 6.7f, 8.2f);
+            Gdiplus::Pen stroke(UiDraw::Color(UiTheme().bar), 1.7f);
+            stroke.SetStartCap(Gdiplus::LineCapRound);
+            stroke.SetEndCap(Gdiplus::LineCapRound);
+            graphics.DrawPath(&stroke, &question);
+            graphics.FillEllipse(&cutout, 5.8f, 9.7f, 1.8f, 1.8f);
             return TRUE;
         }
         if (item->CtlID == IDC_SETTINGS_RESTORE || item->CtlID == IDC_SETTINGS_OUTLINE ||

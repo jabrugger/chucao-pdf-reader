@@ -201,6 +201,10 @@
             ok = ok && help && SendMessageW(help, TTM_GETTOOLCOUNT, 0, 0) == 6;
             for (int id = IDC_SETTINGS_HELP_THEME; id <= IDC_SETTINGS_HELP_AUTO_UPDATE; ++id) {
                 HWND button = GetDlgItem(options, id);
+                HWND target = reinterpret_cast<HWND>(GetPropW(button, L"ChucaoHelpTarget"));
+                RECT optionBounds{}, helpBounds{};
+                GetWindowRect(target, &optionBounds); GetWindowRect(button, &helpBounds);
+                ok = ok && target && optionBounds.top == helpBounds.top && optionBounds.bottom == helpBounds.bottom;
                 SendMessageW(button, WM_MOUSEMOVE, 0, 0);
                 ok = ok && GetPropW(button, L"ChucaoHelpHover") != nullptr;
                 wchar_t helpText[512]{};
