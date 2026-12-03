@@ -58,7 +58,59 @@ int main() {
             wake.wait(lock, [&] { return started; });
         }
         if (!finished) throw std::runtime_error("shutdown did not join the active worker");
-        puts("updates: cancellation, superseded result, single delivery and managed shutdown OK");
+
+        // SHA256SUMS.txt parsing, URL allowlist, installer naming, CNG SHA-256 and PendingUpdateStore
+        std::string sums =
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  Chucao-0.2.21-win-x64.zip\r\n"
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *Chucao-0.2.21-setup.exe\n"
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ../evil.exe\n";
+        if (ParseSha256Sums(sums, L"Chucao-0.2.21-setup.exe") != L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+            throw std::runtime_error("failed to parse SHA256SUMS.txt");
+        if (ParseSha256Sums(sums, L"Chucao-0.2.21-win-x64.zip") != L"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            throw std::runtime_error("SHA256SUMS.txt hex should normalize to lowercase");
+        if (!ParseSha256Sums(sums, L"../evil.exe").empty() || !ParseSha256Sums(sums, L"missing.exe").empty())
+            throw std::runtime_error("invalid or missing SHA256SUMS entry must be rejected");
+        if (InstallerFileNameForTag(L"v0.2.21") != L"Chucao-0.2.21-setup.exe" || !InstallerFileNameForTag(L"bad").empty())
+            throw std::runtime_error("installer filename derivation mismatch");
+        if (!ParseAllowedUpdateUrl(L"https://github.com/jabrugger/chucao-pdf-reader/releases/download/v0.2.21/SHA256SUMS.txt") ||
+            !ParseAllowedUpdateUrl(L"https://objects.githubusercontent.com/some/asset") ||
+            ParseAllowedUpdateUrl(L"http://github.com/insecure") ||
+            ParseAllowedUpdateUrl(L"https://evil.example.com/Chucao-setup.exe"))
+            throw std::runtime_error("update URL allowlist failed");
+
+        wchar_t tempDir[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tempDir);
+        std::wstring testDir = std::wstring(tempDir) + L"chucao-update-test-" + std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(testDir.c_str(), nullptr);
+        std::wstring sampleFile = testDir + L"\\sample.bin";
+        HANDLE hf = CreateFileW(sampleFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hf == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot create sha256 test file");
+        const char abc[] = "abc";
+        DWORD written = 0;
+        WriteFile(hf, abc, 3, &written, nullptr);
+        CloseHandle(hf);
+        std::wstring abcSha = ComputeFileSha256(sampleFile);
+        if (abcSha != L"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+            throw std::runtime_error("SHA-256 vector mismatch for 'abc'");
+
+        PendingUpdateStore pendingStore(testDir + L"\\pending-update.dat");
+        if (!pendingStore.Write({L"v0.2.22", sampleFile, abcSha}))
+            throw std::runtime_error("PendingUpdateStore write failed");
+        auto pendingRead = pendingStore.Read();
+        if (!pendingRead || pendingRead->tag != L"v0.2.22" || pendingRead->installerPath != sampleFile || pendingRead->sha256 != abcSha)
+            throw std::runtime_error("PendingUpdateStore round-trip mismatch");
+        pendingStore.Clear();
+        if (pendingStore.Read().has_value())
+            throw std::runtime_error("PendingUpdateStore clear failed");
+        if (pendingStore.Write({L"not-a-tag", sampleFile, abcSha}) || pendingStore.Write({L"v0.2.22", sampleFile, L"short"}))
+            throw std::runtime_error("PendingUpdateStore must reject invalid records");
+        if (BuildSilentInstallerArgs(L"C:\\Apps\\Chucao", L"\"C:\\a b.pdf\"").find(L"/SILENT") == std::wstring::npos ||
+            BuildSilentInstallerArgs(L"C:\\Apps\\Chucao", L"\"C:\\a b.pdf\"").find(L"/RELAUNCH=1") == std::wstring::npos)
+            throw std::runtime_error("silent installer args mismatch");
+        DeleteFileW(sampleFile.c_str());
+        RemoveDirectoryW(testDir.c_str());
+
+        puts("updates: cancellation, superseded result, single delivery, SHA-256, URL allowlist, pending store and managed shutdown OK");
         return 0;
     } catch (const std::exception& error) { fprintf(stderr, "%s\n", error.what()); return 1; }
 }

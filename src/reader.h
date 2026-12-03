@@ -69,7 +69,7 @@ public:
     std::wstring readingStateFile;
     bool settingsEnabled = true, settingsConfigured = false, forceDarkTheme = false;
     bool forceHighContrast = false, darkTheme = false, applyingPalette = false, paletteReady = false;
-    bool followSystemTheme = false, autoShowOutline = true, checkUpdates = false;
+    bool followSystemTheme = false, autoShowOutline = true, checkUpdates = false, autoUpdate = false;
     long long updatesLastCheck = 0;
     std::wstring settingsFile;
     bool updatesTest = false;
@@ -399,6 +399,7 @@ public:
     AppSettings CollectSettings() const {
         AppSettings value{darkTheme, restoreLastSession, followSystemTheme, autoShowOutline};
         value.checkUpdates = checkUpdates;
+        value.autoUpdate = autoUpdate;
         value.updatesLastCheck = updatesLastCheck;
         if (window) {
             WINDOWPLACEMENT placement{}; placement.length = sizeof(placement);
@@ -453,8 +454,14 @@ public:
         if (outlineTree) StyleOutline();
         StyleNativeBars();
         if (persist && ConfigureSettings()) SettingsStore(settingsFile).Write(CollectSettings());
-        if (windowWasVisible) SendMessageW(window, WM_SETREDRAW, TRUE, 0);
-        if (outlineWasVisible) SendMessageW(outlineWindow, WM_SETREDRAW, TRUE, 0);
+        if (windowWasVisible) {
+            SendMessageW(window, WM_SETREDRAW, TRUE, 0);
+            RefreshWindowCaption(window);
+        }
+        if (outlineWasVisible) {
+            SendMessageW(outlineWindow, WM_SETREDRAW, TRUE, 0);
+            SetWindowPos(outlineWindow, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
         paletteReady = true;
         if (!window) { applyingPalette = false; return; }
         // One final invalidation; no RDW_ERASE, which is what produced the flash.
@@ -463,7 +470,7 @@ public:
         applyingPalette = false;
     }
     void LoadTheme() {
-        restoreLastSession = false; followSystemTheme = false; autoShowOutline = outlineAutoShow = true; checkUpdates = false; updatesLastCheck = 0;
+        restoreLastSession = false; followSystemTheme = false; autoShowOutline = outlineAutoShow = true; checkUpdates = false; autoUpdate = false; updatesLastCheck = 0;
         if (forceHighContrast) { ApplyPalette(false, false); return; }
         if (forceDarkTheme) { ApplyPalette(true, false); return; }
         if (ConfigureSettings()) {
@@ -471,6 +478,7 @@ public:
                 restoreLastSession = settings->restoreSession; followSystemTheme = settings->followSystem;
                 autoShowOutline = outlineAutoShow = settings->autoShowOutline;
                 checkUpdates = settings->checkUpdates;
+                autoUpdate = settings->autoUpdate;
                 updatesLastCheck = settings->updatesLastCheck;
                 ApplyPalette(followSystemTheme ? SystemPrefersDark() : settings->dark, false); return;
             }
@@ -483,10 +491,31 @@ public:
     #include "reader-diagnostics.h"
     std::unique_ptr<UpdateChecks> updateChecks;
     unsigned long long automaticUpdateTicket = 0, manualUpdateTicket = 0;
-    unsigned long long BeginUpdateCheck() {
+    std::wstring AppDataDir() {
+        if (!ConfigureSettings()) return {};
+        auto slash = settingsFile.find_last_of(L"\\/");
+        return slash == std::wstring::npos ? L"" : settingsFile.substr(0, slash);
+    }
+    std::wstring UpdatesDir() {
+        auto dir = AppDataDir();
+        return dir.empty() ? L"" : dir + L"\\updates";
+    }
+    std::wstring PendingUpdateFile() {
+        auto dir = AppDataDir();
+        return dir.empty() ? L"" : dir + L"\\pending-update.dat";
+    }
+    std::wstring UpdateReopenFile() {
+        auto dir = AppDataDir();
+        return dir.empty() ? L"" : dir + L"\\update-reopen.dat";
+    }
+    bool ShouldAutoDownloadUpdate() const {
+        return checkUpdates && autoUpdate && IsInstalledCopy();
+    }
+    unsigned long long BeginUpdateCheck(bool allowDownload = true) {
         KillTimer(window, 11);
         if (!updateChecks) updateChecks = std::make_unique<UpdateChecks>();
-        return updateChecks->Start();
+        bool download = allowDownload && ShouldAutoDownloadUpdate();
+        return updateChecks->Start(download, download ? UpdatesDir() : L"");
     }
     void StartUpdateCheck() {
         if (!checkUpdates || !IsWindow(window) || !benchmarkReport.empty()) return;
@@ -497,17 +526,69 @@ public:
         if (updatesLastCheck > 0 && updatesLastCheck <= now && now - updatesLastCheck < 24 * 60 * 60) return;
         updatesLastCheck = now;
         if (ConfigureSettings()) SettingsStore(settingsFile).Write(CollectSettings());
-        automaticUpdateTicket = BeginUpdateCheck();
+        automaticUpdateTicket = BeginUpdateCheck(true);
         SetTimer(window, 11, 100, nullptr);
+    }
+    void SaveUpdateReopenSession() {
+        SaveReadingState();
+        SaveWindowPlacement();
+        auto file = UpdateReopenFile();
+        if (file.empty()) return;
+        SavedSession saved;
+        for (size_t i = 0; i < tabs.size() && i < 64; ++i) saved.paths.push_back(tabs[i].path);
+        saved.active = std::max(0, activeTab);
+        if (saved.active >= static_cast<int>(saved.paths.size()) && !saved.paths.empty()) {
+            saved.paths.back() = tabs[activeTab].path; saved.active = static_cast<int>(saved.paths.size()) - 1;
+        }
+        SessionStore(file).Write(saved);
+    }
+    bool RestoreUpdateReopenSession() {
+        if (!settingsEnabled || !tabs.empty()) return false;
+        auto file = UpdateReopenFile();
+        if (file.empty()) return false;
+        auto saved = SessionStore(file).Read();
+        DeleteFileW(file.c_str());
+        if (saved.paths.empty()) return false;
+        for (const auto& item : saved.paths) tabs.push_back({item, {}});
+        activeTab = saved.active; Load(tabs[activeTab].path); return true;
+    }
+    void HandleUpdateResult(const UpdateInfo& info, HWND owner = nullptr) {
+        if (!info.checked || !info.newer || !IsWindow(window)) return;
+        HWND parent = owner ? owner : window;
+        if (info.downloaded && !info.installerPath.empty() && IsInstalledCopy()) {
+            std::wstring message = L"Se descargó Chucao " + info.latest +
+                L".\n\n¿Querés cerrar Chucao e instalarla ahora?\nSi elegís No, se instalará la próxima vez que abras Chucao.";
+            if (MessageBoxW(parent, message.c_str(), L"Chucao — actualización lista",
+                MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+                PendingUpdateStore(PendingUpdateFile()).Clear();
+                SaveUpdateReopenSession();
+                if (LaunchSilentInstaller(info.installerPath, CurrentExeDirectory())) {
+                    if (owner && owner != window) EndDialog(owner, IDOK);
+                    savedOnClose = true;
+                    PostMessageW(window, WM_CLOSE, 0, 0);
+                    return;
+                }
+                std::wstring fallback = L"No se pudo iniciar el instalador de Chucao " + info.latest +
+                    L".\n\n¿Abrir la página de descargas en el navegador?";
+                if (MessageBoxW(parent, fallback.c_str(), L"Chucao — actualización disponible",
+                    MB_YESNO | MB_ICONWARNING) == IDYES)
+                    OpenWebLink(info.url);
+                return;
+            }
+            PendingUpdateStore(PendingUpdateFile()).Write({info.latest, info.installerPath, info.sha256});
+            CleanupOldInstallers(UpdatesDir(), info.installerPath);
+            return;
+        }
+        std::wstring message = L"Hay una nueva versión de Chucao disponible (" + info.latest +
+            L").\n\n¿Abrir la página de descargas en el navegador?";
+        if (MessageBoxW(parent, message.c_str(), L"Chucao — actualización disponible",
+            MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            OpenWebLink(info.url);
     }
     void OnUpdateChecked(UpdateInfo* payload) {
         std::unique_ptr<UpdateInfo> info(payload);
-        if (!info || !info->checked || !info->newer || !IsWindow(window)) return;
-        std::wstring message = L"Hay una nueva versión de Chucao disponible (" + info->latest +
-            L").\n\n¿Abrir la página de descargas en el navegador?";
-        if (MessageBoxW(window, message.c_str(), L"Chucao — actualización disponible",
-            MB_YESNO | MB_ICONINFORMATION) == IDYES)
-            OpenWebLink(info->url);
+        if (!info) return;
+        HandleUpdateResult(*info, window);
     }
     // Offline diagnostic: evaluate a local releases/latest payload with the same
     // parser and version comparison the live check uses, without any network.

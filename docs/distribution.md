@@ -15,14 +15,14 @@ crea:
 
 ```text
 dist/
-  Chucao-0.2.21-win-x64/
+  Chucao-0.2.22-win-x64/
     Chucao.exe
     pdfium.dll
     LEEME.txt
     LICENSE
     THIRD-PARTY-NOTICES.md
     licenses/…
-  Chucao-0.2.21-win-x64.zip
+  Chucao-0.2.22-win-x64.zip
 ```
 
 `Chucao.exe` lleva el manifiesto de Windows incrustado (Common Controls v6 y
@@ -84,10 +84,24 @@ y sus dependencias conservan sus licencias; ver
 desde `deps/pdfium/licenses`, por lo que hay que regenerarlo después de
 actualizar el motor (ver [pdfium-update.md](pdfium-update.md)).
 
-## Instalador
+## Instalador y publicación en GitHub
 
-`scripts/package-installer.ps1` genera un instalador con Inno Setup 7 a partir del
-paquete portable. Instala por usuario, ofrece la asociación opcional de PDF y un
-acceso directo opcional, y desinstala archivos, accesos y sus entradas de
-asociación. El instalador no está firmado. Ver [installer.md](installer.md) para
-el detalle y las pruebas manuales pendientes.
+`scripts/package-installer.ps1` genera el instalador con Inno Setup 7 a partir
+del paquete portable y crea `dist/SHA256SUMS.txt` con los hashes SHA-256 de
+`Chucao-<versión>-win-x64.zip` y `Chucao-<versión>-setup.exe`. Instala por
+usuario, ofrece la asociación opcional de PDF y un acceso directo opcional, y
+desinstala archivos, accesos y sus entradas de asociación. El instalador no está
+firmado. Ver [installer.md](installer.md) para el detalle y las pruebas manuales
+pendientes.
+
+**Importante al publicar una release en GitHub:** subir siempre los tres assets
+juntos:
+
+- `Chucao-<versión>-win-x64.zip`
+- `Chucao-<versión>-setup.exe`
+- `SHA256SUMS.txt`
+
+El actualizador automático de Chucao valida el instalador descargado contra
+`SHA256SUMS.txt` antes de ejecutarlo (ver [updater.md](updater.md)). Si una
+release no incluye `SHA256SUMS.txt`, el lector no descarga el instalador y cae
+al aviso clásico para abrir la página de descargas en el navegador.

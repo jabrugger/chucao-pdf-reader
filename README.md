@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test-package.ps1
 ```
 
-El primero compila y genera `dist/Chucao-0.2.21-win-x64.zip` con el ejecutable,
+El primero compila y genera `dist/Chucao-0.2.22-win-x64.zip` con el ejecutable,
 `pdfium.dll`, el LEEME, la licencia MIT y los avisos de PDFium y sus
 dependencias. El segundo descomprime el paquete, comprueba los archivos
 obligatorios y ejecuta el lector empaquetado contra un PDF sintético.
@@ -60,10 +60,13 @@ PDF opcional):
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
 
-Produce `dist/Chucao-0.2.21-setup.exe`. El instalador y el EXE **no están firmados**:
-Windows SmartScreen puede mostrar "Windows protegió su PC"; elegí "Más información" y
-"Ejecutar de todas formas" si descargaste Chucao desde este repositorio. Ver [distribución](docs/distribution.md) e
-[instalador](docs/installer.md).
+Produce `dist/Chucao-0.2.22-setup.exe` y `dist/SHA256SUMS.txt` (que debe
+subirse como asset en cada release de GitHub junto al `.exe` y al `.zip` para
+habilitar la descarga e instalación automática verificada). El instalador y el
+EXE **no están firmados**: Windows SmartScreen puede mostrar "Windows protegió
+su PC"; elegí "Más información" y "Ejecutar de todas formas" si descargaste
+Chucao desde este repositorio. Ver [distribución](docs/distribution.md),
+[instalador](docs/installer.md) y [actualizaciones](docs/updater.md).
 
 ## Uso del prototipo
 
@@ -79,54 +82,70 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 
 - Enlaces internos: clic para ir al destino; Alt+Izquierda vuelve al punto anterior.
   El cursor cambia a una mano cuando se reconoce un enlace interno.
+
 - Enlaces web HTTP/HTTPS: clic para abrirlos en el navegador predeterminado.
   Pasar el mouse, seleccionar texto o abrir el PDF no abre el navegador.
 
 - Abrir: el icono de carpeta, Ctrl+O, arrastrar uno o varios PDF o pasar sus rutas
   como argumentos. El botón abre directamente el selector, sin menú intermedio.
+
 - Recientes: en la pantalla de bienvenida aparece una lista con hasta diez PDF
   abiertos antes; clic o Enter abre el elegido. Se leen bajo demanda, sin recorrer
   carpetas. **Olvidar recientes y posiciones** está en Opciones y no modifica los
   PDF. Ver [alcance y pruebas](docs/recent-files.md).
+
 - Página anterior/siguiente: botones y flechas izquierda/derecha. El indicador
   «N / M» de la barra se puede clickear para escribir un número de página e ir
   con Enter; Escape o perder el foco cancela y deja el indicador como estaba.
+
 - Lectura continua: rueda, barra de desplazamiento, Page Up/Page Down y flechas arriba/abajo.
+
 - Home/End: principio/final del documento.
+
 - Zoom: botones +/−, Ctrl+rueda. Ctrl+rueda hace zoom sobre el punto del PDF
   bajo el puntero. Ajustar al ancho con Ctrl+0, a la página con Ctrl+1 y al alto
   con Ctrl+2. El indicador muestra Ancho, Página, Alto o el porcentaje y se puede
   clickear para elegir modo o porcentajes predefinidos.
+
 - Desplazamiento horizontal: barra inferior, Shift+rueda o rueda horizontal.
   La búsqueda lleva también a las coincidencias fuera del ancho visible.
+
 - Índice integrado a la izquierda: se muestra al abrir si el PDF tiene marcadores
   (configurable en Opciones). El botón del índice o Ctrl+B lo pliega/despliega. Acercar el puntero al borde
   izquierdo permite verlo temporalmente; la chincheta permite fijarlo abierto.
   El cuadro superior filtra por título sin distinguir mayúsculas ni acentos; Enter
   va a la primera coincidencia y Escape limpia el filtro. Un clic o Enter lleva al
   destino; las flechas expanden los capítulos. Alt+Izquierda vuelve al punto anterior.
+
 - Buscar: Ctrl+F o el icono de lupa muestra la barra inferior. Busca al escribir;
   Enter/F3 avanza y Mayús+Enter/Mayús+F3 retrocede. Escape o × oculta la barra,
   conserva la consulta y devuelve el espacio al documento.
   La coincidencia aparece resaltada y la vista se desplaza hasta ella.
+
 - Seleccionar: arrastrar sobre el texto, incluso entre páginas. Ctrl+C copia;
   Escape limpia la selección. Al arrastrar cerca de un borde la vista se desplaza.
+
 - Imprimir: Ctrl+P (diálogo de Windows, documento completo o rango de páginas).
+
 - Tema: el botón de tema abre **Opciones** (claro, oscuro o igual que el sistema);
   Ctrl+D alterna claro/oscuro directamente. La elección se recuerda en
   `%LOCALAPPDATA%\ChucaoPDFReader\settings.dat`; ver [temas](docs/themes.md).
   Las páginas del PDF se mantienen blancas.
+
 - La interfaz se adapta al DPI de cada monitor, con fuentes e iconos vectoriales
   suavizados; ver [DPI por monitor](docs/dpi.md).
+
 - Teclado: Tab recorre la barra, F6 alterna documento/índice/barra, Espacio y
   Mayús+Espacio desplazan una pantalla, `+`/`-` ajustan el zoom y Escape devuelve
   el foco al documento. La barra de estado es un control accesible que anuncia sus
   cambios a lectores de pantalla. Ver [accesibilidad](docs/accessibility.md).
-- Pestañas: varios documentos abiertos a la vez. Ctrl+T abre, Ctrl+W cierra,
+
+- Pestañas: varios documentos abiertos a la vez. Ctrl+T abre, Ctrl+W o Ctrl+F4 cierra,
   Ctrl+Tab y Ctrl+Mayús+Tab alternan; el clic medio cierra una pestaña. Cada una
   recuerda su posición. Mientras un PDF grande o remoto se abre, la pestaña muestra
   un indicador central animado con el nombre del archivo. Ver
   [pestañas](docs/tabs.md).
+
 - Opciones: el icono de tema abre un diálogo con el tema (claro, oscuro o igual que
   el sistema), mostrar automáticamente el índice, reabrir los PDF de la última
   sesión (desactivado por defecto), **Buscar actualizaciones al abrir**
@@ -134,10 +153,13 @@ tamaño, la posición y si la ventana estaba maximizada; ver
   **Abrir los PDF con Chucao** y un enlace a la configuración de aplicaciones
   predeterminadas de Windows. Ver [opciones](docs/preferences.md) y
   [actualizaciones](docs/updater.md).
+
 - El índice sombrea suavemente la sección que se está leyendo (por página; un
   capítulo plegado sombrea su padre visible) y la muestra sin tocar la selección.
+
 - Los documentos cifrados solicitan contraseña y avisan si es incorrecta; no se
   guarda en disco ni en logs. Los permisos de copia e impresión se comprueban al abrir.
+
 - El zoom conserva la página y la posición de lectura; la imagen anterior sirve de
   vista previa mientras llega el render a la nueva escala.
 

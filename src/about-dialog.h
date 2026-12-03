@@ -43,7 +43,7 @@ INT_PTR CALLBACK AboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             static const Row rows[] = {
                 {L"Ctrl+O", L"Abrir un PDF"},
                 {L"Ctrl+T", L"Abrir un PDF en una pestaña nueva"},
-                {L"Ctrl+W", L"Cerrar la pestaña activa (en Inicio, volver al documento)"},
+                {L"Ctrl+W / Ctrl+F4", L"Cerrar la pestaña activa (en Inicio, volver al documento)"},
                 {L"Ctrl+Tab", L"Pestaña siguiente"},
                 {L"Ctrl+Mayús+Tab", L"Pestaña anterior"},
                 {L"Alt+Home", L"Volver a la pestaña de recientes"},

@@ -85,6 +85,7 @@ contraste de Windows, cambio de tema con varias ventanas abiertas, apariencia de
 las barras de desplazamiento en versiones antiguas de Windows 10 y seguimiento
 real de los cambios del tema de Windows. «Igual que el sistema» ya está disponible
 en Opciones; Ctrl+D selecciona un tema explícito. Ver [preferences.md](preferences.md).
+
 # Issues #1 y #2 — 2026-12-02
 
 Los enlaces de Opciones cambian de color al pasar el puntero y muestran la mano.

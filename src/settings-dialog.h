@@ -4,29 +4,44 @@
 namespace {
 INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     auto app = reinterpret_cast<Reader*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    auto syncAutoUpdate = [&](HWND dlg) {
+        bool installed = IsInstalledCopy();
+        bool enabled = installed && SettingChecked(dlg, IDC_SETTINGS_UPDATES);
+        if (HWND control = GetDlgItem(dlg, IDC_SETTINGS_AUTO_UPDATE)) {
+            EnableWindow(control, enabled ? TRUE : FALSE);
+            InvalidateRect(control, nullptr, FALSE);
+        }
+        if (!installed) {
+            SetDlgItemTextW(dlg, IDC_SETTINGS_AUTO_UPDATE_LABEL,
+                L"Disponible solo en la versión instalada (no en el ZIP portable).");
+        }
+    };
     if (message == WM_INITDIALOG) {
         app = reinterpret_cast<Reader*>(lp); SetWindowLongPtrW(dialog, DWLP_USER, lp);
         SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
         SetSettingChecked(dialog, IDC_SETTINGS_OUTLINE, app->autoShowOutline);
         SetSettingChecked(dialog, IDC_SETTINGS_UPDATES, app->checkUpdates);
+        SetSettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE, app->autoUpdate);
         SetSettingChecked(dialog, IDC_SETTINGS_ASSOCIATE,
             AssociationState(FileAssociationTarget{}) == FileAssociationState::Default);
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_RESTORE), L"Reabrir los PDF de la última sesión");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_OUTLINE), L"Mostrar automáticamente el índice");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_UPDATES), L"Buscar actualizaciones al abrir");
+        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE), L"Descargar e instalar automáticamente");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_ASSOCIATE), L"Abrir los PDF con Chucao");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_THEME_SYSTEM), L"Tema igual que el sistema");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_THEME_LIGHT), L"Tema claro");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_THEME_DARK), L"Tema oscuro");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_CHECK_NOW), L"Buscar actualizaciones ahora");
         for (int id : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK,
-                IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_ASSOCIATE,
-                IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
+                IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_AUTO_UPDATE,
+                IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
             HWND button = GetDlgItem(dialog, id);
             SetWindowTheme(button, L"", L"");
             SetWindowSubclass(button, FlatButtonProc, 1, 0);
             InvalidateRect(button, nullptr, FALSE);
         }
+        syncAutoUpdate(dialog);
         ApplyWindowTheme(dialog, UiDark());
         RECT owner{}, bounds{}; GetWindowRect(app->window, &owner); GetWindowRect(dialog, &bounds);
         SetWindowPos(dialog, nullptr, owner.left + ((owner.right - owner.left) - (bounds.right - bounds.left)) / 2,
@@ -50,28 +65,30 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         auto item = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
         if (!item) return FALSE;
         if (item->CtlID == IDC_SETTINGS_RESTORE || item->CtlID == IDC_SETTINGS_OUTLINE ||
-            item->CtlID == IDC_SETTINGS_UPDATES || item->CtlID == IDC_SETTINGS_ASSOCIATE) {
+            item->CtlID == IDC_SETTINGS_UPDATES || item->CtlID == IDC_SETTINGS_AUTO_UPDATE ||
+            item->CtlID == IDC_SETTINGS_ASSOCIATE) {
             HDC dc = item->hDC;
             RECT rect = item->rcItem;
             SetDCBrushColor(dc, UiTheme().bar);
             FillRect(dc, &rect, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             bool checked = SettingChecked(dialog, static_cast<int>(item->CtlID));
+            bool disabled = (item->itemState & ODS_DISABLED) != 0;
             int dpi = WindowDpi(dialog);
             int boxSize = MulDiv(15, dpi, 96);
             int boxTop = rect.top + (rect.bottom - rect.top - boxSize) / 2;
             RECT box{rect.left + MulDiv(2, dpi, 96), boxTop,
                 rect.left + MulDiv(2, dpi, 96) + boxSize, boxTop + boxSize};
-            COLORREF boxFill = checked ? UiTheme().accent :
-                (UiDark() ? RGB(0x47, 0x50, 0x63) : UiTheme().field);
-            COLORREF boxBorder = checked ? UiTheme().accent :
-                (UiDark() ? RGB(0x4C, 0x56, 0x6A) : UiTheme().line);
+            COLORREF boxFill = disabled ? (UiDark() ? RGB(0x36, 0x3D, 0x4B) : UiTheme().field) :
+                checked ? UiTheme().accent : (UiDark() ? RGB(0x47, 0x50, 0x63) : UiTheme().field);
+            COLORREF boxBorder = disabled ? UiTheme().line :
+                checked ? UiTheme().accent : (UiDark() ? RGB(0x4C, 0x56, 0x6A) : UiTheme().line);
             UiRoundRect(dc, box, boxFill, boxBorder, MulDiv(3, dpi, 96));
             if (checked) {
                 Gdiplus::Graphics graphics(dc);
                 if (graphics.GetLastStatus() == Gdiplus::Ok) {
                     graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                     float scale = static_cast<float>(dpi) / 96.0f;
-                    Gdiplus::Pen check(UiDraw::Color(UiDark() ? UiTheme().bar : RGB(255, 255, 255)),
+                    Gdiplus::Pen check(UiDraw::Color(disabled ? UiTheme().muted : (UiDark() ? UiTheme().bar : RGB(255, 255, 255))),
                         std::max(1.6f, 2.0f * scale));
                     check.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
                     float left = static_cast<float>(box.left), top = static_cast<float>(box.top);
@@ -82,7 +99,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             }
             if (HFONT font = reinterpret_cast<HFONT>(SendMessageW(item->hwndItem, WM_GETFONT, 0, 0))) SelectObject(dc, font);
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, UiTheme().ink);
+            SetTextColor(dc, disabled ? UiTheme().muted : UiTheme().ink);
             std::wstring label = Text(item->hwndItem);
             RECT text{box.right + MulDiv(8, dpi, 96), rect.top, rect.right - MulDiv(4, dpi, 96), rect.bottom};
             DrawTextW(dc, label.c_str(), -1, &text, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -159,14 +176,10 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         if (!info->checked) {
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudo comprobar si hay actualizaciones.");
         } else if (info->newer) {
-            SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, (L"Hay una nueva versión disponible (" + info->latest + L").").c_str());
-            std::wstring body = L"Hay una nueva versión de Chucao disponible (" + info->latest +
-                L").\n\n¿Abrir la página de descargas en el navegador?";
-            if (MessageBoxW(dialog, body.c_str(), L"Chucao — actualización disponible",
-                MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-                if (reinterpret_cast<INT_PTR>(ShellExecuteW(dialog, L"open", info->url.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                    SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudo abrir el navegador.");
-            }
+            SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS,
+                (info->downloaded ? L"Actualización descargada y lista (" + info->latest + L")."
+                    : L"Hay una nueva versión disponible (" + info->latest + L").").c_str());
+            app->HandleUpdateResult(*info, dialog);
         } else {
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"Estás usando la última versión de Chucao.");
         }
@@ -180,8 +193,9 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 EnableWindow(button, FALSE);
                 InvalidateRect(button, nullptr, FALSE);
             }
-            SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"Buscando actualizaciones…");
-            app->manualUpdateTicket = app->BeginUpdateCheck();
+            SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS,
+                app->ShouldAutoDownloadUpdate() ? L"Buscando y descargando actualizaciones…" : L"Buscando actualizaciones…");
+            app->manualUpdateTicket = app->BeginUpdateCheck(true);
             SetTimer(dialog, 1, 100, nullptr);
             return TRUE;
         }
@@ -215,16 +229,21 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             value.restoreSession = SettingChecked(dialog, IDC_SETTINGS_RESTORE);
             value.autoShowOutline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
             value.checkUpdates = SettingChecked(dialog, IDC_SETTINGS_UPDATES);
+            value.autoUpdate = SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE);
             if (!app->ConfigureSettings() || !SettingsStore(app->settingsFile).Write(value)) {
                 SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
                 SetSettingChecked(dialog, IDC_SETTINGS_OUTLINE, app->autoShowOutline);
                 SetSettingChecked(dialog, IDC_SETTINGS_UPDATES, app->checkUpdates);
+                SetSettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE, app->autoUpdate);
+                syncAutoUpdate(dialog);
                 SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudieron guardar las opciones."); return;
             }
             bool wasRestoring = app->restoreLastSession;
             app->restoreLastSession = value.restoreSession;
             app->autoShowOutline = value.autoShowOutline; // applies from the next document on
             app->checkUpdates = value.checkUpdates;
+            app->autoUpdate = value.autoUpdate;
+            syncAutoUpdate(dialog);
             bool saved = value.restoreSession ? app->SaveSession() : !wasRestoring || SessionStore(app->SessionFile()).Write({});
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, saved ? L"" : L"No se pudo actualizar la sesión guardada.");
             // No palette work and no reader redraw: these flags do not alter the
@@ -239,24 +258,30 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             value.restoreSession = SettingChecked(dialog, IDC_SETTINGS_RESTORE);
             value.autoShowOutline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
             value.checkUpdates = SettingChecked(dialog, IDC_SETTINGS_UPDATES);
+            value.autoUpdate = SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE);
             if (!app->ConfigureSettings() || !SettingsStore(app->settingsFile).Write(value)) {
                 for (int themeId : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK})
                     InvalidateRect(GetDlgItem(dialog, themeId), nullptr, FALSE);
                 SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
                 SetSettingChecked(dialog, IDC_SETTINGS_OUTLINE, app->autoShowOutline);
                 SetSettingChecked(dialog, IDC_SETTINGS_UPDATES, app->checkUpdates);
+                SetSettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE, app->autoUpdate);
+                syncAutoUpdate(dialog);
                 SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudieron guardar las opciones."); return;
             }
             bool wasRestoring = app->restoreLastSession;
             app->restoreLastSession = value.restoreSession; app->followSystemTheme = value.followSystem;
             app->autoShowOutline = value.autoShowOutline; // applies from the next document on
             app->checkUpdates = value.checkUpdates;
+            app->autoUpdate = value.autoUpdate;
+            syncAutoUpdate(dialog);
             SendMessageW(dialog, WM_SETREDRAW, FALSE, 0);
             app->ApplyPalette(value.dark, false);
             SendMessageW(dialog, WM_SETREDRAW, TRUE, 0);
             bool saved = value.restoreSession ? app->SaveSession() : !wasRestoring || SessionStore(app->SessionFile()).Write({});
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, saved ? L"" : L"No se pudo actualizar la sesión guardada.");
             ApplyWindowTheme(dialog, UiDark());
+            RefreshWindowCaption(dialog);
             // This small modal dialog does need its background erased with the new palette;
             // the main window's redraw (which must not erase) is handled in ApplyPalette.
             RedrawWindow(dialog, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
@@ -266,7 +291,8 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 applyThemeChoice(id == IDC_SETTINGS_THEME_SYSTEM ? 0 : id == IDC_SETTINGS_THEME_LIGHT ? 1 : 2);
             return TRUE;
         }
-        if ((id == IDC_SETTINGS_RESTORE || id == IDC_SETTINGS_OUTLINE || id == IDC_SETTINGS_UPDATES) && HIWORD(wp) == BN_CLICKED) {
+        if ((id == IDC_SETTINGS_RESTORE || id == IDC_SETTINGS_OUTLINE || id == IDC_SETTINGS_UPDATES ||
+             id == IDC_SETTINGS_AUTO_UPDATE) && HIWORD(wp) == BN_CLICKED) {
             SetSettingChecked(dialog, id, !SettingChecked(dialog, id));
             saveOptions();
             return TRUE;

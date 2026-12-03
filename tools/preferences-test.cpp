@@ -33,9 +33,10 @@ int wmain(int argc, wchar_t** argv) {
         Raw(settingsFile, "ChucaoSettings 1\ntheme=light\nupdates=1\n"); read = settings.Read();
         Check(read && read->checkUpdates, "updates preference parsed");
         Raw(settingsFile, "ChucaoSettings 1\ntheme=dark\nupdates=maybe\n"); Check(!settings.Read(), "invalid updates preference ignored safely");
-        AppSettings withUpdates; withUpdates.checkUpdates = true;
+        AppSettings withUpdates; withUpdates.checkUpdates = true; withUpdates.autoUpdate = true;
         Check(settings.Write(withUpdates), "save updates preference"); read = settings.Read();
-        Check(read && read->checkUpdates && !read->dark && !read->restoreSession && read->autoShowOutline, "updates preference round trip");
+        Check(read && read->checkUpdates && read->autoUpdate && !read->dark && !read->restoreSession && read->autoShowOutline, "updates and auto_update preference round trip");
+        Raw(settingsFile, "ChucaoSettings 1\ntheme=light\nupdates=1\nauto_update=maybe\n"); Check(!settings.Read(), "invalid auto_update preference ignored safely");
         Raw(settingsFile, "ChucaoSettings 1\ntheme=light\nupdates=1\nupdates_last=1700000000\n"); read = settings.Read();
         Check(read && read->updatesLastCheck == 1700000000, "last update check parsed");
         Raw(settingsFile, "ChucaoSettings 1\ntheme=dark\nupdates_last=oops\n"); Check(!settings.Read(), "invalid last update check ignored safely");

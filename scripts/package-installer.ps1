@@ -1,4 +1,4 @@
-param([switch]$SkipPackage)
+﻿param([switch]$SkipPackage)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..'))
 $info = [IO.File]::ReadAllText([IO.Path]::Combine($root, 'src', 'app-info.h'))
@@ -32,6 +32,16 @@ $output = [IO.Path]::Combine($root, 'dist', "Chucao-$version-setup.exe")
 if (!(Test-Path $output)) { throw "No se generó $output." }
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
 $size = [math]::Round((Get-Item -LiteralPath $output).Length / 1MB, 2)
+$zip = [IO.Path]::Combine($root, 'dist', "Chucao-$version-win-x64.zip")
+$sums = [IO.Path]::Combine($root, 'dist', 'SHA256SUMS.txt')
+$lines = New-Object System.Collections.Generic.List[string]
+if (Test-Path $zip) {
+    $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+    $lines.Add("$zipHash  Chucao-$version-win-x64.zip")
+}
+$lines.Add("$hash  Chucao-$version-setup.exe")
+[IO.File]::WriteAllText($sums, ($lines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "Instalador: $output"
 Write-Host "Tamaño: $size MiB"
 Write-Host "SHA-256: $hash"
+Write-Host "Sumas: $sums"

@@ -76,11 +76,17 @@ Root: HKCU; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; V
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent shellexec
+Filename: "{app}\{#MyAppExeName}"; Parameters: "{param:RELAUNCHARGS|}"; Flags: nowait postinstall skipifnotsilent shellexec; Check: ShouldRelaunchAfterSilentUpdate
 
 [Code]
 const
   SHCNE_ASSOCCHANGED = $08000000;
   SHCNF_IDLIST = $0000;
+
+function ShouldRelaunchAfterSilentUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
 
 procedure SHChangeNotify(EventId: Longint; Flags: Longint; Item1: Longint; Item2: Longint);
   external 'SHChangeNotify@shell32.dll stdcall';

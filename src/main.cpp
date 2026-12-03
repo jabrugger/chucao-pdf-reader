@@ -65,11 +65,48 @@ EXTERN_C const MSAAPROPID DECLSPEC_SELECTANY PROPID_ACC_NAME =
 #include "chrome-controls.h"
 #include "window-proc.h"
 
+namespace {
+bool TryRunPendingUpdate(int argc, LPWSTR* argv) {
+    if (!IsInstalledCopy()) return false;
+    PWSTR base = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &base)) || !base) return false;
+    std::wstring appDir = std::wstring(base) + L"\\ChucaoPDFReader";
+    CoTaskMemFree(base);
+    std::wstring updatesDir = appDir + L"\\updates";
+    PendingUpdateStore store(appDir + L"\\pending-update.dat");
+    auto pending = store.Read();
+    if (!pending) return false;
+    if (!VersionNewer(pending->tag, CHUCAO_WIDE(CHUCAO_VERSION_STRING))) {
+        store.Clear();
+        CleanupOldInstallers(updatesDir);
+        return false;
+    }
+    if (CountRunningChucaoProcesses() > 1) return false;
+    bool valid = ComputeFileSha256(pending->installerPath) == pending->sha256;
+    store.Clear();
+    if (!valid) {
+        CleanupOldInstallers(updatesDir);
+        return false;
+    }
+    std::wstring relaunchArgs;
+    for (int i = 1; argv && i < argc; ++i) {
+        if (!relaunchArgs.empty()) relaunchArgs += L' ';
+        relaunchArgs += L"\"";
+        relaunchArgs += argv[i];
+        relaunchArgs += L"\"";
+    }
+    return LaunchSilentInstaller(pending->installerPath, CurrentExeDirectory(), relaunchArgs);
+}
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     auto started = std::chrono::steady_clock::now();
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     #include "diagnostic-options.h"
+    if (!benchmark && !shellBenchmark && TryRunPendingUpdate(argc, argv)) {
+        if (argv) LocalFree(argv);
+        return 0;
+    }
     EnablePerMonitorDpi();
     HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     Gdiplus::GdiplusStartupInput gdiplusInput;
@@ -195,7 +232,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (argument != L"--theme-dark" && argument != L"--force-highcontrast") app.OpenDocument(argument);
         }
     }
-    if (!benchmark && !shellBenchmark && app.tabs.empty()) app.RestoreSession();
+    if (!benchmark && !shellBenchmark && app.tabs.empty()) {
+        if (!app.RestoreUpdateReopenSession()) app.RestoreSession();
+    }
     app.RefreshHomeRecents();
     if (!benchmark && !shellBenchmark) app.StartUpdateCheck();
     if (argv) LocalFree(argv);
@@ -219,6 +258,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                 if (msg.wParam == VK_DOWN) { app.FocusOutlineTree(); continue; }
             }
             if (msg.message == WM_KEYDOWN && msg.wParam == 'F' && GetKeyState(VK_CONTROL) < 0) { app.ShowSearch(); continue; }
+            if (msg.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0 &&
+                (msg.wParam == VK_F4 || (msg.wParam == 'W' && GetFocus() != app.outlineFilter))) {
+                app.Command(CloseTabCmd); continue;
+            }
             if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && GetFocus() == app.outlineTree) { app.NavigateOutline(); continue; }
             if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || (msg.wParam == 'B' && GetKeyState(VK_CONTROL) < 0))) {
                 SendMessageW(app.outlineWindow, WM_CLOSE, 0, 0); continue;
@@ -269,7 +312,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             else if (ctrl && msg.wParam == '1') command = FitPageCmd;
             else if (ctrl && msg.wParam == '2') command = FitHeightCmd;
             else if (ctrl && msg.wParam == VK_TAB) command = GetKeyState(VK_SHIFT) < 0 ? PrevTabCmd : NextTabCmd;
-            else if (ctrl && !edit && msg.wParam == 'W') command = CloseTabCmd;
+            else if (ctrl && GetKeyState(VK_MENU) >= 0 && (msg.wParam == VK_F4 || (!edit && msg.wParam == 'W'))) command = CloseTabCmd;
             else if (ctrl && !edit && msg.wParam == 'T') command = NewTabCmd;
             else if (msg.wParam == VK_F3 || (edit && msg.wParam == VK_RETURN)) command = GetKeyState(VK_SHIFT) < 0 ? FindPrevious : FindNext;
             else if (!edit && msg.wParam == VK_RIGHT) command = Next;

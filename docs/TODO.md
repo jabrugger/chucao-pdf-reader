@@ -131,6 +131,12 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
 23. [x] Preparar 0.2.20 con la corrección del índice para secciones en una misma
     página y el texto visible al seleccionar una entrada.
     Evidencia: [outline-navigation.md](outline-navigation.md).
+24. [x] Cortar 0.2.22 con actualización automática opt-in verificada por SHA-256
+    (`SHA256SUMS.txt`, instalación `/SILENT` inmediata o al próximo inicio y
+    reapertura de pestañas), atajo `Ctrl+F4` para cerrar la pestaña activa,
+    mejoras en enlaces de Opciones (issue #1) y refresco de marco/título en
+    Windows 10 (issue #2). Evidencia: [updater.md](updater.md) y
+    [themes.md](themes.md).
 
 ## Funciones y diseño
 

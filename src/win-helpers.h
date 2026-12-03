@@ -31,6 +31,17 @@ void ApplyWindowTheme(HWND window, bool dark) {
     DwmSetWindowAttribute(window, 34, &border, sizeof(border));        // DWMWA_BORDER_COLOR
 }
 
+// Windows 10 does not repaint the full non-client title bar after toggling
+// DWMWA_USE_IMMERSIVE_DARK_MODE until activation changes. Call after
+// WM_SETREDRAW is re-enabled so the whole caption updates immediately.
+void RefreshWindowCaption(HWND window) {
+    if (!window || !IsWindowVisible(window)) return;
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    bool active = GetActiveWindow() == window;
+    SendMessageW(window, WM_NCACTIVATE, active ? FALSE : TRUE, 0);
+    SendMessageW(window, WM_NCACTIVATE, active ? TRUE : FALSE, 0);
+}
+
 // Owner-drawn buttons paint their own chrome. A theme change (including the
 // parent's SetWindowTheme) can make Windows draw a native hot border again;
 // keep every ownerdraw child on the empty theme after each palette update.
