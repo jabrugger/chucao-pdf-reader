@@ -97,3 +97,13 @@ y la prueba de interfaz del lector.
 Tras `WM_SETREDRAW`, el lector y Opciones invalidan también el marco con
 `RDW_FRAME`. Falta confirmar visualmente los títulos en Windows 10 antes de
 cerrar la issue #2.
+# Opciones compactas — 2026-12-03
+
+Las ayudas se muestran en tooltips desde los botones «?» al final de cada fila,
+con mouse, foco de teclado o activación del botón. El enlace de configuración de
+Windows acompaña a la opción de asociación de PDF. Se eliminaron los párrafos
+permanentes y los detalles técnicos de actualización. El diálogo pasa de 396 a
+270 unidades de alto, con la misma anchura.
+
+El diagnóstico de temas comprueba las siete ayudas y genera capturas en claro y
+oscuro. Se mantienen los nombres accesibles y el acceso mediante Tab.

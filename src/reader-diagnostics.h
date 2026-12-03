@@ -194,6 +194,20 @@
         HWND options = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this));
         ok = ok && options != nullptr;
         if (options) {
+            HWND help = reinterpret_cast<HWND>(GetPropW(options, L"ChucaoSettingsHelp"));
+            ok = ok && help && SendMessageW(help, TTM_GETTOOLCOUNT, 0, 0) == 7;
+            for (int id = IDC_SETTINGS_HELP_THEME; id <= IDC_SETTINGS_HELP_CLEAR; ++id) {
+                HWND button = GetDlgItem(options, id);
+                SendMessageW(button, WM_MOUSEMOVE, 0, 0);
+                ok = ok && GetPropW(button, L"ChucaoHelpHover") != nullptr;
+                wchar_t helpText[512]{};
+                TOOLINFOW tool{sizeof(tool)}; tool.hwnd = options; tool.uId = reinterpret_cast<UINT_PTR>(button);
+                tool.lpszText = helpText;
+                ok = ok && SendMessageW(help, TTM_GETTOOLINFOW, 0, reinterpret_cast<LPARAM>(&tool)) != 0;
+                ok = ok && helpText[0];
+                SendMessageW(button, WM_MOUSELEAVE, 0, 0);
+                ok = ok && GetPropW(button, L"ChucaoHelpHover") == nullptr;
+            }
             for (int id : {IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
                 HWND link = GetDlgItem(options, id);
                 SendMessageW(link, WM_MOUSEMOVE, 0, 0);
@@ -209,6 +223,8 @@
                 ok = ok && UiDark() == (id == IDC_SETTINGS_THEME_DARK);
             }
             SaveTestImage(benchmarkReport + L".options-light.bmp", options);
+            SendMessageW(options, WM_COMMAND, MAKEWPARAM(IDC_SETTINGS_THEME_DARK, BN_CLICKED), 0);
+            SaveTestImage(benchmarkReport + L".options-dark.bmp", options);
             DestroyWindow(options);
         }
         BenchmarkResult(ok);

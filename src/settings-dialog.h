@@ -2,6 +2,38 @@
 // Options dialog procedure.
 // Internal fragment of main.cpp: include it only from there, after the Windows/PDFium headers.
 namespace {
+void ShowSettingsHelp(HWND button, bool show) {
+    HWND dialog = GetParent(button);
+    HWND tooltip = reinterpret_cast<HWND>(GetPropW(dialog, L"ChucaoSettingsHelp"));
+    if (!tooltip) return;
+    TOOLINFOW tool{sizeof(tool)}; tool.hwnd = dialog;
+    tool.uId = reinterpret_cast<UINT_PTR>(button);
+    if (show) {
+        RECT bounds{}; GetWindowRect(button, &bounds);
+        SendMessageW(tooltip, TTM_TRACKPOSITION, 0, MAKELPARAM(bounds.left, bounds.bottom + 6));
+    }
+    SendMessageW(tooltip, TTM_TRACKACTIVATE, show, reinterpret_cast<LPARAM>(&tool));
+}
+LRESULT CALLBACK SettingsHelpProc(HWND button, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (message == WM_MOUSEMOVE) {
+        if (!GetPropW(button, L"ChucaoHelpHover")) {
+            SetPropW(button, L"ChucaoHelpHover", reinterpret_cast<HANDLE>(1));
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, button, 0}; TrackMouseEvent(&track);
+            ShowSettingsHelp(button, true); InvalidateRect(button, nullptr, FALSE);
+        }
+    }
+    if (message == WM_SETFOCUS) { ShowSettingsHelp(button, true); InvalidateRect(button, nullptr, FALSE); }
+    if (message == WM_KILLFOCUS || message == WM_MOUSELEAVE) {
+        if (message == WM_MOUSELEAVE) RemovePropW(button, L"ChucaoHelpHover");
+        if (message == WM_KILLFOCUS || GetFocus() != button) ShowSettingsHelp(button, false);
+        InvalidateRect(button, nullptr, FALSE);
+    }
+    if (message == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
+    if (message == WM_NCDESTROY) {
+        RemovePropW(button, L"ChucaoHelpHover"); RemoveWindowSubclass(button, SettingsHelpProc, 1);
+    }
+    return DefSubclassProc(button, message, wp, lp);
+}
 INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     auto app = reinterpret_cast<Reader*>(GetWindowLongPtrW(dialog, DWLP_USER));
     auto syncAutoUpdate = [&](HWND dlg) {
@@ -10,10 +42,6 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         if (HWND control = GetDlgItem(dlg, IDC_SETTINGS_AUTO_UPDATE)) {
             EnableWindow(control, enabled ? TRUE : FALSE);
             InvalidateRect(control, nullptr, FALSE);
-        }
-        if (!installed) {
-            SetDlgItemTextW(dlg, IDC_SETTINGS_AUTO_UPDATE_LABEL,
-                L"Disponible solo en la versión instalada (no en el ZIP portable).");
         }
     };
     if (message == WM_INITDIALOG) {
@@ -25,9 +53,9 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         SetSettingChecked(dialog, IDC_SETTINGS_ASSOCIATE,
             AssociationState(FileAssociationTarget{}) == FileAssociationState::Default);
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_RESTORE), L"Reabrir los PDF de la última sesión");
-        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_OUTLINE), L"Mostrar automáticamente el índice");
+        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_OUTLINE), L"Mostrar el índice al abrir un PDF");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_UPDATES), L"Buscar actualizaciones al abrir");
-        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE), L"Descargar e instalar automáticamente");
+        SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE), L"Actualizar automáticamente");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_ASSOCIATE), L"Abrir los PDF con Chucao");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_THEME_SYSTEM), L"Tema igual que el sistema");
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_THEME_LIGHT), L"Tema claro");
@@ -42,6 +70,30 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             InvalidateRect(button, nullptr, FALSE);
         }
         syncAutoUpdate(dialog);
+        HWND help = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP | TTS_BALLOON,
+            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, dialog, nullptr, GetModuleHandleW(nullptr), nullptr);
+        SetPropW(dialog, L"ChucaoSettingsHelp", help);
+        SendMessageW(help, TTM_SETMAXTIPWIDTH, 0, app->D(290));
+        struct Help { int id; const wchar_t* name; const wchar_t* text; };
+        const Help hints[] = {
+            {IDC_SETTINGS_HELP_THEME, L"Ayuda sobre el tema", L"Sistema usa el tema de Windows."},
+            {IDC_SETTINGS_HELP_RESTORE, L"Ayuda sobre la última sesión", L"Retoma tus PDF donde los dejaste al abrir Chucao."},
+            {IDC_SETTINGS_HELP_OUTLINE, L"Ayuda sobre el índice", L"También podés mostrarlo con Ctrl+B o desde el borde izquierdo."},
+            {IDC_SETTINGS_HELP_ASSOCIATE, L"Ayuda para abrir PDF con Chucao", L"Si Windows pide que elijas una aplicación, usá Configurar."},
+            {IDC_SETTINGS_HELP_UPDATES, L"Ayuda sobre las actualizaciones", L"Te avisa cuando hay una nueva versión de Chucao."},
+            {IDC_SETTINGS_HELP_AUTO_UPDATE, L"Ayuda sobre la actualización automática", L"Descarga la nueva versión por vos. Disponible en la versión instalada, con la búsqueda de actualizaciones activada."},
+            {IDC_SETTINGS_HELP_CLEAR, L"Ayuda sobre los recientes", L"Borra la lista de recientes y las posiciones de lectura guardadas."}
+        };
+        for (const auto& hint : hints) {
+            HWND button = GetDlgItem(dialog, hint.id);
+            SetWindowTheme(button, L"", L"");
+            SetWindowSubclass(button, SettingsHelpProc, 1, 0);
+            SetAccessibleName(button, hint.name);
+            TOOLINFOW tool{sizeof(tool)}; tool.hwnd = dialog;
+            tool.uFlags = TTF_IDISHWND | TTF_TRACK | TTF_ABSOLUTE;
+            tool.uId = reinterpret_cast<UINT_PTR>(button); tool.lpszText = const_cast<wchar_t*>(hint.text);
+            SendMessageW(help, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+        }
         ApplyWindowTheme(dialog, UiDark());
         RECT owner{}, bounds{}; GetWindowRect(app->window, &owner); GetWindowRect(dialog, &bounds);
         SetWindowPos(dialog, nullptr, owner.left + ((owner.right - owner.left) - (bounds.right - bounds.left)) / 2,
@@ -64,6 +116,19 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_DRAWITEM) {
         auto item = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
         if (!item) return FALSE;
+        if (item->CtlID >= IDC_SETTINGS_HELP_THEME && item->CtlID <= IDC_SETTINGS_HELP_CLEAR) {
+            HDC dc = item->hDC; RECT rect = item->rcItem;
+            FillRect(dc, &rect, UiBackgroundBrush());
+            bool active = GetPropW(item->hwndItem, L"ChucaoHelpHover") || (item->itemState & ODS_FOCUS);
+            COLORREF ink = active ? UiTheme().accent : UiTheme().muted;
+            int saved = SaveDC(dc);
+            SelectObject(dc, GetStockObject(DC_PEN)); SetDCPenColor(dc, ink);
+            SelectObject(dc, GetStockObject(HOLLOW_BRUSH));
+            InflateRect(&rect, -app->D(2), -app->D(2)); Ellipse(dc, rect.left, rect.top, rect.right, rect.bottom);
+            SelectObject(dc, app->font); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, ink);
+            DrawTextW(dc, L"?", 1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            RestoreDC(dc, saved); return TRUE;
+        }
         if (item->CtlID == IDC_SETTINGS_RESTORE || item->CtlID == IDC_SETTINGS_OUTLINE ||
             item->CtlID == IDC_SETTINGS_UPDATES || item->CtlID == IDC_SETTINGS_AUTO_UPDATE ||
             item->CtlID == IDC_SETTINGS_ASSOCIATE) {
@@ -160,6 +225,8 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         return TRUE;
     }
     if (message == WM_DESTROY) {
+        HWND help = reinterpret_cast<HWND>(RemovePropW(dialog, L"ChucaoSettingsHelp"));
+        if (help) DestroyWindow(help);
         KillTimer(dialog, 1);
         if (app->updateChecks) app->updateChecks->Cancel(app->manualUpdateTicket);
         app->manualUpdateTicket = 0;
@@ -187,6 +254,9 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     }
     if (message == WM_COMMAND) {
         int id = LOWORD(wp);
+        if (id >= IDC_SETTINGS_HELP_THEME && id <= IDC_SETTINGS_HELP_CLEAR && HIWORD(wp) == BN_CLICKED) {
+            ShowSettingsHelp(GetDlgItem(dialog, id), true); return TRUE;
+        }
         if (id == IDOK || id == IDCANCEL) { EndDialog(dialog, id); return TRUE; }
         if (id == IDC_SETTINGS_CHECK_NOW && HIWORD(wp) == BN_CLICKED) {
             if (HWND button = GetDlgItem(dialog, IDC_SETTINGS_CHECK_NOW)) {

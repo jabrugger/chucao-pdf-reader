@@ -1,6 +1,6 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-02.
+Actualizado: 2026-12-03.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
@@ -19,6 +19,10 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
   Evidencia: [audit-0.2.21.md](audit-0.2.21.md).
 
 ## Próxima tanda, en orden
+
+- [x] Compactar Opciones: ayudas breves en botones «?» con tooltip al pasar el
+  mouse o enfocar con teclado; enlace de Windows junto a la asociación de PDF.
+  Eliminados los párrafos técnicos y la explicación anticipada del instalador.
 
 Revisar las [issues abiertas de GitHub](https://github.com/jabrugger/chucao-pdf-reader/issues)
 antes de cada tanda y registrar allí las correcciones y su validación.
