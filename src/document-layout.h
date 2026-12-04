@@ -5,7 +5,14 @@
 #include <vector>
 #include "render-budget.h"
 
-enum class ZoomMode { Manual, FitWidth, FitPage, FitHeight };
+enum class ZoomMode { Manual, FitWidth, FitPage, FitHeight, TwoThirds };
+
+// At the start of a page, one gap sits above the visible portion.
+inline double TwoThirdsScale(double width, double height, int viewportWidth, int viewportHeight, int gap) {
+    double widthScale = std::max(1, viewportWidth - 2 * gap - 16) / width;
+    double heightScale = 1.5 * std::max(1, viewportHeight - gap) / height;
+    return std::min(widthScale, heightScale);
+}
 
 // Geometry only. Unknown pages use an estimate until their first render; opening
 // a document never walks its full PDF page tree just to obtain dimensions.
@@ -20,6 +27,7 @@ class DocumentLayout {
     int maxWidth_ = 0;
     int gap_ = Gap;
     double FitScale(double pageWidth, double pageHeight, int viewportWidth, int viewportHeight, ZoomMode mode) const {
+        if (mode == ZoomMode::TwoThirds) return TwoThirdsScale(pageWidth, pageHeight, viewportWidth, viewportHeight, gap_);
         double widthScale = std::max(100.0, static_cast<double>(viewportWidth - 2 * gap_ - 16)) / pageWidth;
         double heightScale = viewportHeight > 0 ?
             std::max(100.0, static_cast<double>(viewportHeight - 2 * gap_ - 16)) / pageHeight : widthScale;

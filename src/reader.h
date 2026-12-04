@@ -134,7 +134,7 @@ public:
     std::set<int> pendingText;
     std::map<int, std::vector<PageLink>> pageLinks;
     std::set<int> pendingLinks;
-    struct ReadingPosition { int page; double fraction, horizontal; double zoom; };
+    struct ReadingPosition { int page; double fraction, horizontal; double zoom; ZoomMode mode; };
     std::vector<ReadingPosition> linkHistory;
     unsigned long long linkEpoch = 0;
     TextPoint selectionStart, selectionEnd;
@@ -1001,6 +1001,7 @@ public:
     void ApplyReadingState(const ReadingState& state) {
         if (state.zoomMode == static_cast<int>(ZoomMode::FitPage)) { zoomMode = ZoomMode::FitPage; zoom = 0; }
         else if (state.zoomMode == static_cast<int>(ZoomMode::FitHeight)) { zoomMode = ZoomMode::FitHeight; zoom = 0; }
+        else if (state.zoomMode == static_cast<int>(ZoomMode::TwoThirds)) { zoomMode = ZoomMode::TwoThirds; zoom = 0; }
         else if (state.zoomMode == static_cast<int>(ZoomMode::FitWidth) || state.zoom <= 0) { zoomMode = ZoomMode::FitWidth; zoom = 0; }
         else { zoomMode = ZoomMode::Manual; zoom = state.zoom; }
         layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
@@ -1086,7 +1087,7 @@ public:
         if (linkHistory.empty() || !pages) return;
         auto previous = linkHistory.back(); linkHistory.pop_back();
         ClearSelection(); zoom = previous.zoom;
-        zoomMode = previous.zoom > 0 ? ZoomMode::Manual : ZoomMode::FitWidth;
+        zoomMode = previous.mode;
         Reflow();
         ScrollTo(layout.Top(previous.page) + static_cast<std::int64_t>(previous.fraction * layout.Height(previous.page)));
         ScrollHorizontal(static_cast<int>(layout.Left(previous.page, ViewWidth()) + previous.horizontal * layout.Width(previous.page) - ViewWidth() / 2.0));
@@ -1267,7 +1268,8 @@ public:
         if (keepAnchor && pages) scroll = layout.Top(anchor) + static_cast<std::int64_t>(fraction * layout.Height(anchor));
         if (keepAnchor && pages) horizontal = static_cast<int>(layout.Left(anchor, ViewWidth()) + center * layout.Width(anchor) - ViewWidth() / 2.0);
         ScrollTo(scroll, false);
-        if (pages) zoom = zoomMode == ZoomMode::FitWidth ? 0 : zoomMode == ZoomMode::Manual ? zoom : layout.Scale(page);
+        if (pages) zoom = zoomMode == ZoomMode::FitWidth || zoomMode == ZoomMode::TwoThirds ? 0 :
+            zoomMode == ZoomMode::Manual ? zoom : layout.Scale(page);
     }
     void TrimCache() {
         int first = pages ? layout.PageAt(scroll) : 0, last = pages ? layout.PageAt(scroll + ViewHeight()) : 0;
@@ -1309,7 +1311,7 @@ public:
             if (found == cache.end() || found->second.version != viewVersion) missing.push_back(i);
         }
         // Even an empty batch cancels work from a view that is no longer visible.
-        revision = worker->Render(std::move(missing), width, height, zoom, zoomMode, document, viewVersion);
+        revision = worker->Render(std::move(missing), width, height, zoom, zoomMode, PageGap(), document, viewVersion);
         Redraw();
     }
     void ResetDocument(const std::wstring& file) {
@@ -1636,7 +1638,11 @@ public:
             if (!pendingReadingState && ConfigureReadingState()) pendingReadingState = ReadingStateStore(readingStateFile).Find(path, pages);
             readingStateFound = pendingReadingState.has_value();
             if (pendingReadingState) ApplyReadingState(*pendingReadingState);
-            else { layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap()); ScrollTo(0, false); }
+            else {
+                zoomMode = ZoomMode::TwoThirds;
+                layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
+                ScrollTo(0, false);
+            }
             SetWindowTextW(window, (L"Chucao — " + path.substr(path.find_last_of(L"\\/") + 1)).c_str()); PageStatus();
             // Resolve the outline before requesting the first page. The worker is
             // single-threaded, so queueing LoadOutline first guarantees the panel
@@ -1676,7 +1682,7 @@ public:
                 int anchor = layout.PageAt(scroll);
                 if (linkHistory.size() == 64) linkHistory.erase(linkHistory.begin());
                 linkHistory.push_back({anchor, (scroll - layout.Top(anchor)) / static_cast<double>(layout.Height(anchor)),
-                    (ViewWidth() / 2.0 - layout.Left(anchor, ViewWidth(), horizontal)) / layout.Width(anchor), zoom});
+                    (ViewWidth() / 2.0 - layout.Left(anchor, ViewWidth(), horizontal)) / layout.Width(anchor), zoom, zoomMode});
                 auto target = result->linkTarget;
                 if (target.coordinates.valid) pageCoordinates[target.page] = target.coordinates;
                 ClearSelection(); layout.Learn(target.page, target.width, target.height);
@@ -1684,7 +1690,8 @@ public:
                 // to change the reading scale: keep the user's zoom and fit mode.
                 // Internal page links still honor the destination's view/zoom.
                 if (result->kind == Result::LinkFollowed) {
-                    zoom = DestinationZoom(target, ViewWidth(), ViewHeight(), zoom, D(48));
+                    double currentScale = zoomMode == ZoomMode::TwoThirds ? layout.Scale(anchor) : zoom;
+                    zoom = DestinationZoom(target, ViewWidth(), ViewHeight(), currentScale, D(48));
                     zoomMode = ZoomMode::Manual;
                 }
                 Reflow();
@@ -2177,6 +2184,7 @@ public:
             auto zoomLabel = zoomMode == ZoomMode::FitWidth ? std::wstring(L"Ancho") :
                 zoomMode == ZoomMode::FitPage ? std::wstring(L"Página") :
                 zoomMode == ZoomMode::FitHeight ? std::wstring(L"Alto") :
+                zoomMode == ZoomMode::TwoThirds ? std::wstring(L"⅔ pág.") :
                 zoom > 0 ? std::to_wstring(static_cast<int>(std::round(zoom * 100))) + L"%" : std::wstring(L"Ancho");
             SelectObject(dc, font); SetTextColor(dc, UiTheme().muted);
             DrawTextW(dc, zoomLabel.c_str(), -1, &zoomField, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

@@ -710,7 +710,14 @@
         int margin = 2 * PageGap() + 16;
         int expectedWidth = ViewWidth() - margin, expectedHeight = ViewHeight() - margin;
         int width = layout.Width(page), height = layout.Height(page);
-        if (fitStep == 0) { fitStep = 1; Command(FitPageCmd); return; }
+        if (fitStep == 0) {
+            auto first = cache.find(page);
+            bool fits = zoomMode == ZoomMode::TwoThirds && first != cache.end() &&
+                first->second.image->width == width && first->second.image->height == height &&
+                width <= expectedWidth + 1 && height <= 1.5 * (ViewHeight() - PageGap()) + 1;
+            if (!fits) { BenchmarkResult(false); return; }
+            fitStep = 1; Command(FitPageCmd); return;
+        }
         if (fitStep == 1) {
             bool fits = zoomMode == ZoomMode::FitPage && width <= expectedWidth + 1 && height <= expectedHeight + 1 &&
                 (std::abs(width - expectedWidth) <= 2 || std::abs(height - expectedHeight) <= 2);

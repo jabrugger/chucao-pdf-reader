@@ -1,7 +1,7 @@
 #pragma once
 // Release metadata. Update these values when preparing a new release.
-#define CHUCAO_VERSION_STRING "0.2.22"
-#define CHUCAO_VERSION_NUMBERS 0,2,22,0
+#define CHUCAO_VERSION_STRING "0.2.23"
+#define CHUCAO_VERSION_NUMBERS 0,2,23,0
 #define CHUCAO_AUTHOR "Jorge Andres Brugger"
 #define CHUCAO_EMAIL "jbrugger@ideaworks.com.ar"
 #define CHUCAO_RELEASE_DATE "03/12/2026"

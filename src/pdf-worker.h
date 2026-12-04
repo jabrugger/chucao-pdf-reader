@@ -142,10 +142,10 @@ public:
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
         });
     }
-    unsigned long long Render(std::vector<int> requested, int viewportWidth, int viewportHeight, double zoom, ZoomMode mode,
+    unsigned long long Render(std::vector<int> requested, int viewportWidth, int viewportHeight, double zoom, ZoomMode mode, int gap,
         unsigned long long document, unsigned long long viewVersion) {
         auto revision = ++revision_;
-        Queue([this, requested, viewportWidth, viewportHeight, zoom, mode, revision, document, viewVersion] {
+        Queue([this, requested, viewportWidth, viewportHeight, zoom, mode, gap, revision, document, viewVersion] {
           for (int page : requested) {
             if (cancelled_ || !pdf_ || document != document_ || revision != revision_) return;
             LARGE_INTEGER start{}, end{}, frequency{};
@@ -158,7 +158,9 @@ public:
                 FPDF_ClosePage(pdfPage); result->message = PageFailureMessage(page, PageFailure::Dimensions); Send(std::move(result)); continue;
             }
             double scale = zoom;
-            if (mode != ZoomMode::Manual || !(scale > 0)) {
+            if (mode == ZoomMode::TwoThirds) {
+                scale = TwoThirdsScale(width, height, viewportWidth, viewportHeight, gap);
+            } else if (mode != ZoomMode::Manual || !(scale > 0)) {
                 double widthScale = std::max(100, viewportWidth - 64) / width;
                 double heightScale = viewportHeight > 0 ? std::max(100, viewportHeight - 64) / height : widthScale;
                 scale = mode == ZoomMode::FitHeight ? heightScale :

@@ -103,9 +103,10 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 - Home/End: principio/final del documento.
 
 - Zoom: botones +/−, Ctrl+rueda. Ctrl+rueda hace zoom sobre el punto del PDF
-  bajo el puntero. Ajustar al ancho con Ctrl+0, a la página con Ctrl+1 y al alto
-  con Ctrl+2. El indicador muestra Ancho, Página, Alto o el porcentaje y se puede
-  clickear para elegir modo o porcentajes predefinidos.
+  bajo el puntero. Un PDF sin posición guardada abre mostrando unos dos tercios
+  de la página en vertical, limitado por el ancho disponible. Al reabrir se
+  recupera el zoom guardado. Ajustar al ancho con Ctrl+0, a la página con Ctrl+1
+  y al alto con Ctrl+2. El indicador permite elegir el modo o un porcentaje.
 
 - Desplazamiento horizontal: barra inferior, Shift+rueda o rueda horizontal.
   La búsqueda lleva también a las coincidencias fuera del ancho visible.

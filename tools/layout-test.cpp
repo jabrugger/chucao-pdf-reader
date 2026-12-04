@@ -40,6 +40,13 @@ int main() {
         fits.Rebuild(1000, 800, 0, ZoomMode::FitWidth); Check(near(fits.Width(0), 936) && near(fits.Height(0), 1211), "fit width page");
         fits.Rebuild(1000, 800, 0, ZoomMode::FitHeight); Check(near(fits.Width(0), 568) && near(fits.Height(0), 736), "fit height page");
         fits.Rebuild(1000, 800, 0, ZoomMode::FitPage); Check(near(fits.Width(0), 568) && near(fits.Height(0), 736), "fit whole page");
+        fits.Rebuild(1600, 800, 0, ZoomMode::TwoThirds);
+        Check(near(fits.Height(0), 1164), "initial zoom shows two thirds of a portrait page");
+        fits.Rebuild(600, 800, 0, ZoomMode::TwoThirds);
+        Check(near(fits.Width(0), 536) && fits.MaxHorizontal(600) == 0, "initial zoom fits narrow windows");
+        fits.Learn(0, 792, 400); fits.Rebuild(1600, 800, 0, ZoomMode::TwoThirds);
+        Check(near(fits.Width(0), 1536) && fits.MaxHorizontal(1600) == 0, "initial zoom fits landscape pages");
+        fits.Learn(0, 612, 792);
         fits.Rebuild(1000, 800, 2, ZoomMode::Manual); Check(near(fits.Width(0), 1224) && near(fits.Height(0), 1584), "manual zoom");
         Check(std::abs(fits.Scale(0) - 2) < 1e-9, "manual scale");
         Check(std::abs(fits.Scale(1) - 0) < 1e-9, "out-of-range scale");

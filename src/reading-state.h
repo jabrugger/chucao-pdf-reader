@@ -15,7 +15,7 @@ struct ReadingState {
     int pages = 0, page = 0;
     double zoom = 0, vertical = 0, horizontal = .5;
     int gap = 0;
-    int zoomMode = 0; // 0 = auto (Manual if zoom > 0 else FitWidth), 1 = FitWidth, 2 = FitPage, 3 = FitHeight
+    int zoomMode = 0; // 0 = legacy/manual, 1 = FitWidth, 2 = FitPage, 3 = FitHeight, 4 = TwoThirds
 };
 
 // Local metadata only: never document contents, search queries or passwords.
@@ -29,7 +29,7 @@ class ReadingStateStore {
             std::isfinite(s.vertical) && s.vertical >= 0 && s.vertical <= 1 &&
             std::isfinite(s.horizontal) && s.horizontal >= 0 && s.horizontal <= 1 && s.gap >= -24 && s.gap <= 24 &&
             (s.gap == 0 || s.vertical == 0 || s.vertical == 1) &&
-            s.zoomMode >= 0 && s.zoomMode <= 3;
+            s.zoomMode >= 0 && s.zoomMode <= 4;
     }
     static std::string Encode(const std::wstring& value) {
         int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
