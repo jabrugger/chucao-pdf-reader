@@ -44,8 +44,9 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Revisar los commits `4bcf259` y `86cfa80`, compilar el estado actual y
   verificar los diagnósticos de interfaz y Opciones; ambos pasaron. CI aprobado
   para ambos commits. No había issues abiertas en GitHub al revisar.
-- [ ] Incluir la corrección de textos recortados de Opciones (`86cfa80`) en el
-  próximo paquete. La release 0.2.25 apunta a `4bcf259` y sus assets son anteriores.
+- [x] Incluir la corrección de textos recortados de Opciones (`86cfa80`) en los
+  paquetes 0.2.26: instalador y ZIP generados; apertura, renderizado, Acerca de,
+  versión de archivo y avisos legales verificados.
 - [x] Cancelar las miniaturas pendientes cuando cambia el grupo de páginas
   visible. El documento y las interacciones tienen prioridad sobre miniaturas
   y recuentos de fondo, que ceden el turno después de cada página.
