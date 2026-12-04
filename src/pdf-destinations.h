@@ -146,6 +146,7 @@ inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestin
         double defaultX = 0, defaultY = 0; int x = 0, y = 0;
         bool hasX = destination.hasX && std::isfinite(destination.x);
         bool hasY = destination.hasY && std::isfinite(destination.y);
+        bool swappedAxes = std::abs(result.coordinates.fromX) > std::abs(result.coordinates.fromY);
         if ((hasX || hasY) &&
             FPDF_DeviceToPage(page, 0, 0, 100000, 100000, 0, 0, 0, &defaultX, &defaultY) &&
             FPDF_PageToDevice(page, 0, 0, 100000, 100000, 0,
@@ -153,8 +154,8 @@ inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestin
             // Explicit FitH/FitBH/FitV/FitBV coordinates take precedence over the box edge.
             if (destination.view != PDFDEST_VIEW_FITR) {
                 // A PDF X or Y coordinate can affect either display axis after a quarter turn.
-                result.x = std::max(0.0, std::min(1.0, x / 100000.0));
-                result.y = std::max(0.0, std::min(1.0, y / 100000.0));
+                if (swappedAxes ? hasY : hasX) result.x = std::max(0.0, std::min(1.0, x / 100000.0));
+                if (swappedAxes ? hasX : hasY) result.y = std::max(0.0, std::min(1.0, y / 100000.0));
             }
         }
         // FitH/FitBH omit their top coordinate and FitV/FitBV their left one when
@@ -162,6 +163,7 @@ inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestin
         // its current scroll on that axis instead of jumping to the edge.
         result.preserveY = (destination.view == PDFDEST_VIEW_FITH || destination.view == PDFDEST_VIEW_FITBH) && !destination.hasY;
         result.preserveX = (destination.view == PDFDEST_VIEW_FITV || destination.view == PDFDEST_VIEW_FITBV) && !destination.hasX;
+        if (swappedAxes) std::swap(result.preserveX, result.preserveY);
     }
     FPDF_ClosePage(page); return result;
 }
