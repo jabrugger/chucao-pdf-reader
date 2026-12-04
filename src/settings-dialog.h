@@ -111,17 +111,19 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&bounds), 2);
                 HDC dc = GetDC(option);
                 auto old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(option, WM_GETFONT, 0, 0)));
-                SIZE size{}; auto label = Text(option);
-                GetTextExtentPoint32W(dc, label.c_str(), static_cast<int>(label.size()), &size);
+                RECT textRect{}; auto label = Text(option);
+                DrawTextW(dc, label.c_str(), -1, &textRect, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
                 SelectObject(dc, old); ReleaseDC(option, dc);
-                // The checkbox renderer reserves 25 logical pixels before the label.
-                int x = bounds.left + (hint.id == IDC_SETTINGS_HELP_THEME ? 0 : app->D(25)) + size.cx + app->D(5);
+                int dialogDpi = WindowDpi(dialog);
+                int textWidth = textRect.right - textRect.left;
+                int x = bounds.left + textWidth + MulDiv(6, dialogDpi, 96);
                 if (hint.id != IDC_SETTINGS_HELP_THEME) {
-                    // Trim the checkbox width so it ends right before its '?' help button;
-                    // otherwise repainting the checkbox overwrites the sibling '?' icon.
-                    int optionWidth = std::max(app->D(24), x - static_cast<int>(bounds.left) - app->D(2));
+                    // Checkbox reserves 25 logical px before the label and 4 px after it in WM_DRAWITEM;
+                    // size the control to fit the full label cleanly and place '?' right after it with no overlap.
+                    int optionWidth = MulDiv(25, dialogDpi, 96) + textWidth + MulDiv(6, dialogDpi, 96);
                     SetWindowPos(option, nullptr, 0, 0, optionWidth, bounds.bottom - bounds.top,
                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    x = bounds.left + optionWidth + MulDiv(2, dialogDpi, 96);
                 }
                 RECT helpBounds{}; GetClientRect(button, &helpBounds);
                 SetWindowPos(button, nullptr, x, bounds.top, helpBounds.right, bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
