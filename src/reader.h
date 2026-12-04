@@ -96,6 +96,7 @@ public:
     bool rapidTest = false;
     int rapidPages = 0;
     bool fitTest = false;
+    double fitOriginalWidth = 0, fitOriginalHeight = 0;
     int fitStep = 0;
     bool tabsTest = false;
     bool windowTest = false;
@@ -128,6 +129,7 @@ public:
     double zoom = 0;
     ZoomMode zoomMode = ZoomMode::FitWidth;
     bool searching = false, printing = false;
+    int rotation = 0, testRotation = 0;
     struct TextPoint { int page = 0; double x = 0, y = 0; };
     struct Endpoint { int page = 0, character = -1; };
     std::map<int, std::vector<TextBox>> textPages;
@@ -233,6 +235,7 @@ public:
         case Smaller: icon = UiIcon::Minus; break;
         case Larger: icon = UiIcon::Plus; break;
         case Fit: icon = UiIcon::Fit; break;
+        case RotateCmd: icon = UiIcon::Rotate; break;
         case Outline: icon = UiIcon::Outline; active = outlinePinned; break;
         case Find: icon = UiIcon::Search; active = searchVisible; break;
         case Print: icon = UiIcon::Printer; break;
@@ -245,7 +248,7 @@ public:
         POINT mouse{}; GetCursorPos(&mouse); RECT rect{}; GetWindowRect(item.hwndItem, &rect);
         bool disabled = !pages && (item.CtlID == Outline || item.CtlID == Find ||
             item.CtlID == Previous || item.CtlID == Next || item.CtlID == Smaller ||
-            item.CtlID == Larger || item.CtlID == Fit || item.CtlID == Print);
+            item.CtlID == Larger || item.CtlID == Fit || item.CtlID == RotateCmd || item.CtlID == Print);
         bool hovered = !disabled && PtInRect(&rect, mouse) != FALSE;
         bool pressed = !disabled && (item.itemState & ODS_SELECTED) != 0;
         bool focused = (item.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS;
@@ -282,7 +285,7 @@ public:
         struct ToolbarItem { int id, x, width; };
         const ToolbarItem toolbar[] = {{OpenMenu, 16, 36}, {Outline, 76, 36}, {Find, 116, 36},
             {Previous, 184, 36}, {Next, 332, 36}, {Smaller, 400, 36}, {Larger, 508, 36},
-            {Fit, 548, 36}, {Print, 612, 36}, {Theme, 664, 36}};
+            {Fit, 548, 36}, {RotateCmd, 588, 36}, {Print, 640, 36}, {Theme, 692, 36}};
         int aboutX = std::max(D(16), static_cast<int>(rc.right) - D(54));
         int toolbarLimit = aboutX - D(12);
         for (const auto& item : toolbar) {
@@ -987,7 +990,7 @@ public:
     ReadingState CurrentReadingState() const {
         ReadingState state; state.path = path; state.pages = pages;
         state.page = layout.PageAt(scroll); state.zoom = zoom;
-        state.zoomMode = static_cast<int>(zoomMode);
+        state.zoomMode = static_cast<int>(zoomMode); state.rotation = rotation;
         auto offset = scroll - layout.Top(state.page); int height = layout.Height(state.page);
         state.vertical = std::max(0.0, std::min(1.0, offset / static_cast<double>(height)));
         state.gap = offset < 0 ? static_cast<int>(offset) : offset > height ? static_cast<int>(offset - height) : 0;
@@ -998,7 +1001,33 @@ public:
         if (suppressCurrentState || !readingStateEnabled || !readingStateWrites || !pages || !viewReady || pendingReadingState || !cache.count(layout.PageAt(scroll)) || !ConfigureReadingState()) return false;
         return ReadingStateStore(readingStateFile).Update(CurrentReadingState());
     }
+    void SetViewRotation(int value) {
+        if (value < 0 || value > 3 || value == rotation || !worker || !pages) return;
+        if ((value - rotation) % 2) layout.Rotate();
+        rotation = value; worker->SetRotation(rotation, document);
+        ++viewVersion; ++linkEpoch; ++selectionRevision;
+        cache.clear(); cacheBytes = 0; planned.clear(); pageCoordinates.clear();
+        EndSelection(); ClearSelection(); textPages.clear(); textPageChars.clear(); pendingText.clear();
+        pageLinks.clear(); pendingLinks.clear(); linkHistory.clear();
+        searchPage = -1; searchBoxes.clear(); searching = false;
+        SetWindowTextW(findFeedback, L"");
+    }
+    void RotateView() {
+        if (!pages) return;
+        int anchor = layout.PageAt(scroll);
+        pendingReadingState.reset();
+        SetViewRotation((rotation + 1) % 4);
+        layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
+        ScrollHorizontal(0); ScrollTo(layout.Top(anchor), false);
+        PageStatus(); Render();
+        // Save the deliberate change even if the user closes before rendering finishes.
+        auto state = CurrentReadingState();
+        for (auto& tab : tabs) if (SameTab(tab.path, path)) { tab.reading = state; break; }
+        if (readingStateEnabled && readingStateWrites && !suppressCurrentState && ConfigureReadingState())
+            ReadingStateStore(readingStateFile).Update(state);
+    }
     void ApplyReadingState(const ReadingState& state) {
+        SetViewRotation(state.rotation);
         if (state.zoomMode == static_cast<int>(ZoomMode::FitPage)) { zoomMode = ZoomMode::FitPage; zoom = 0; }
         else if (state.zoomMode == static_cast<int>(ZoomMode::FitHeight)) { zoomMode = ZoomMode::FitHeight; zoom = 0; }
         else if (state.zoomMode == static_cast<int>(ZoomMode::TwoThirds)) { zoomMode = ZoomMode::TwoThirds; zoom = 0; }
@@ -1328,7 +1357,7 @@ public:
         outline = {}; pageCoordinates.clear(); outlineLoaded = outlinePending = false; PopulateOutline();
         EndSelection(); ClearSelection(); textPages.clear(); pendingText.clear(); searchPage = -1; searchBoxes.clear();
         path = file; ++document; pages = 0; canCopy = canPrint = false; page = 0; scroll = 0; horizontal = 0; zoom = 0;
-        zoomMode = ZoomMode::FitWidth; searching = false;
+        zoomMode = ZoomMode::FitWidth; rotation = 0; searching = false;
         cache.clear(); cacheBytes = 0; layout.Reset(0); layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
         planned.clear(); renderWidth = renderHeight = 0; renderZoom = -1; renderMode = ZoomMode::FitWidth; ++viewVersion;
         ScrollHorizontal(0);
@@ -1399,7 +1428,7 @@ public:
     }
     bool TabViewMatches(const ReadingState& expected) const {
         auto actual = CurrentReadingState();
-        return actual.page == expected.page && actual.zoom == expected.zoom &&
+        return actual.rotation == expected.rotation && actual.page == expected.page && actual.zoom == expected.zoom &&
             std::abs(actual.vertical - expected.vertical) < .01 && std::abs(actual.horizontal - expected.horizontal) < .01;
     }
 
@@ -1603,6 +1632,7 @@ public:
             if (outlinePinned) { SetOutlinePinned(false); PeekOutline(); }
             else SetOutlinePinned(true);
             break;
+        case RotateCmd: RotateView(); break;
         case Print: PrintFile(); break;
         case OutlineFilterClear: ClearOutlineFilterText(); if (outlineFilter) SetFocus(outlineFilter); break;
         case Theme:
@@ -1626,6 +1656,9 @@ public:
     void Receive(std::unique_ptr<Result> result) {
         if (result->kind == Result::Printed) printing = false;
         if (result->document != document) return;
+        if (result->rotation != rotation && (result->kind == Result::Image || result->kind == Result::Search ||
+            result->kind == Result::Geometry || result->kind == Result::LinksReady ||
+            result->kind == Result::LinkFollowed || result->kind == Result::OutlineFollowed)) return;
         if (result->kind == Result::Failure && result->revision && result->revision != revision) return;
         switch (result->kind) {
         case Result::Opened:
@@ -1643,6 +1676,7 @@ public:
                 layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
                 ScrollTo(0, false);
             }
+            if (testRotation) { SetViewRotation(testRotation); Reflow(); }
             SetWindowTextW(window, (L"Chucao — " + path.substr(path.find_last_of(L"\\/") + 1)).c_str()); PageStatus();
             // Resolve the outline before requesting the first page. The worker is
             // single-threaded, so queueing LoadOutline first guarantees the panel
@@ -2164,7 +2198,7 @@ public:
         SelectObject(dc, font); SetTextColor(dc, UiTheme().ink);
         int aboutX = std::max(D(16), static_cast<int>(rc.right) - D(54));
         int toolbarLimit = aboutX - D(12);
-        for (int x : {D(60), D(164), D(384), D(600)}) {
+        for (int x : {D(60), D(164), D(384), D(628)}) {
             if (x >= toolbarLimit) break;
             RECT rule{x, D(17), x + std::max(1, D(1)), D(35)}; SetDCBrushColor(dc, UiTheme().line);
             FillRect(dc, &rule, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));

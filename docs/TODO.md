@@ -1,6 +1,6 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-03.
+Actualizado: 2026-12-04.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
@@ -17,6 +17,15 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Validar consola, lector y paquete 0.2.21.
 - [x] Publicar 0.2.21 tras verificar CTest y GitHub Actions.
   Evidencia: [audit-0.2.21.md](audit-0.2.21.md).
+
+## Rotación de lectura
+
+- [x] Botón de giro de 90° y atajo Ctrl+R, sin modificar el PDF.
+- [x] Recuperar la orientación por archivo junto con la posición y el zoom.
+- [x] Verificar cuatro giros, PDF con rotación propia, enlaces y reapertura.
+  Suite completa del lector, 15 casos de giro (texto, enlaces e índice), perfiles
+  antiguos, persistencia con contraseña y pestañas con giros distintos: OK.
+  El hash de los PDF permanece igual.
 
 ## Próxima tanda, en orden
 

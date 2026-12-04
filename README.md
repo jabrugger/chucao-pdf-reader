@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test-package.ps1
 ```
 
-El primero compila y genera `dist/Chucao-0.2.22-win-x64.zip` con el ejecutable,
+El primero compila y genera `dist/Chucao-0.2.24-win-x64.zip` con el ejecutable,
 `pdfium.dll`, el LEEME, la licencia MIT y los avisos de PDFium y sus
 dependencias. El segundo descomprime el paquete, comprueba los archivos
 obligatorios y ejecuta el lector empaquetado contra un PDF sintético.
@@ -73,7 +73,7 @@ Chucao desde este repositorio. Ver [distribución](docs/distribution.md),
 El icono de información de la esquina superior derecha o F1 abre **Acerca de**, con versión,
 autor, contacto, fecha de release y un enlace al repositorio de GitHub.
 
-El lector recuerda la página, el zoom y la posición al cerrar o cambiar de PDF.
+El lector recuerda la página, el zoom, la orientación y la posición al cerrar o cambiar de PDF.
 El estado es local a cada PC y se guarda en
 `%LOCALAPPDATA%\ChucaoPDFReader\reading-state.dat`, sin contraseñas ni texto del
 documento. Ver [alcance y pruebas](docs/reading-state.md). También recuerda el
@@ -97,6 +97,9 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 - Página anterior/siguiente: botones y flechas izquierda/derecha. El indicador
   «N / M» de la barra se puede clickear para escribir un número de página e ir
   con Enter; Escape o perder el foco cancela y deja el indicador como estaba.
+
+- Girar: botón de flecha circular o Ctrl+R, en pasos de 90° hacia la derecha.
+  La orientación se recuerda por PDF y no modifica el archivo original.
 
 - Lectura continua: rueda, barra de desplazamiento, Page Up/Page Down y flechas arriba/abajo.
 

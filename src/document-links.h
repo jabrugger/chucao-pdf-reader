@@ -38,10 +38,11 @@ inline std::vector<PageLink> ReadPageLinks(FPDF_DOCUMENT pdf, FPDF_PAGE page, co
     }
     return result;
 }
-inline LinkTarget ResolvePageLink(FPDF_DOCUMENT pdf, int source, double x, double y) {
+inline LinkTarget ResolvePageLink(FPDF_DOCUMENT pdf, int source, double x, double y,
+    const std::function<FPDF_PAGE(int)>& loadPage = {}) {
     LinkTarget result;
     if (source < 0 || source >= FPDF_GetPageCount(pdf) || !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return result;
-    auto page = FPDF_LoadPage(pdf, source); if (!page) return result;
+    auto page = loadPage ? loadPage(source) : FPDF_LoadPage(pdf, source); if (!page) return result;
     double px = 0, py = 0;
     FPDF_LINK link = FPDF_DeviceToPage(page, 0, 0, 100000, 100000, 0, static_cast<int>(x * 100000), static_cast<int>(y * 100000), &px, &py) ? FPDFLink_GetLinkAtPoint(page, px, py) : nullptr;
     result.hit = link != nullptr;
@@ -49,6 +50,6 @@ inline LinkTarget ResolvePageLink(FPDF_DOCUMENT pdf, int source, double x, doubl
     auto destination = link ? InternalLinkDestination(pdf, link) : nullptr;
     auto target = ReadDestination(pdf, destination);
     FPDF_ClosePage(page);
-    static_cast<DestinationLocation&>(result) = ResolveDestination(pdf, target);
+    static_cast<DestinationLocation&>(result) = ResolveDestination(pdf, target, loadPage);
     return result;
 }

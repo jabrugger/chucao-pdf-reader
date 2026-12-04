@@ -9,6 +9,7 @@ struct Result {
     std::vector<PageLink> links;
     LinkTarget linkTarget;
     unsigned long long document = 0, revision = 0, viewVersion = 0;
+    int rotation = 0;
     int page = 0, pages = 0, width = 0, height = 0, match = -1;
     double milliseconds = 0;
     double scale = 1;
@@ -30,6 +31,20 @@ class PdfWorker {
     std::deque<std::function<void()>> jobs_;
     bool stopping_ = false;
     FPDF_DOCUMENT pdf_ = nullptr;
+    int rotation_ = 0;
+    std::map<int, int> originalRotations_;
+    FPDF_PAGE LoadPage(int index, bool original = false) {
+        auto page = FPDF_LoadPage(pdf_, index);
+        if (!page) return nullptr;
+        auto entry = originalRotations_.find(index);
+        if (entry == originalRotations_.end() && (rotation_ == 0 || original)) return page;
+        int current = std::max(0, FPDFPage_GetRotation(page));
+        if (entry == originalRotations_.end()) entry = originalRotations_.emplace(index, current).first;
+        // Changes only the worker's in-memory document; never saved to the source PDF.
+        int desired = (entry->second + (original ? 0 : rotation_)) % 4;
+        if (current != desired) FPDFPage_SetRotation(page, desired);
+        return page;
+    }
     unsigned long long document_ = 0;
     std::atomic<unsigned long long> revision_{0};
     std::atomic<unsigned long long> wantedDocument_{0};
@@ -40,7 +55,7 @@ class PdfWorker {
     std::thread thread_;
 
     void Send(std::unique_ptr<Result> result) {
-        result->document = document_;
+        result->document = document_; result->rotation = rotation_;
         if (PostMessageW(owner_, Ready, 0, reinterpret_cast<LPARAM>(result.get()))) result.release();
     }
     void Queue(std::function<void()> job) {
@@ -78,7 +93,7 @@ public:
             EraseSecretOnExit<wchar_t> wipePassword{password};
             if (cancelled_ || document != wantedDocument_) return;
             if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
-            document_ = document; searchPage_ = searchIndex_ = -1; lastQuery_.clear();
+            document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear();
             auto encodedPassword = Utf8(password); EraseSecretOnExit<char> wipeEncoded{encodedPassword};
             pdf_ = FPDF_LoadDocument(Utf8(path).c_str(), encodedPassword.c_str());
             auto result = std::make_unique<Result>();
@@ -100,9 +115,16 @@ public:
         Queue([this, document] {
             if (cancelled_ || document != wantedDocument_) return;
             if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
-            document_ = document; searchPage_ = searchIndex_ = -1; lastQuery_.clear();
+            document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear();
             auto result = std::make_unique<Result>(); result->kind = Result::Closed;
             Send(std::move(result));
+        });
+    }
+    void SetRotation(int rotation, unsigned long long document) {
+        ++revision_; ++searchRevision_;
+        Queue([this, rotation, document] {
+            if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
+            rotation_ = rotation; searchPage_ = searchIndex_ = -1; lastQuery_.clear();
         });
     }
     void LoadOutline(unsigned long long document) {
@@ -117,7 +139,7 @@ public:
         Queue([this, page, document] {
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::LinksReady; result->page = page;
-            auto pdfPage = FPDF_LoadPage(pdf_, page);
+            auto pdfPage = LoadPage(page);
             if (pdfPage) {
                 result->links = ReadPageLinks(pdf_, pdfPage, [this, document] { return cancelled_ || document != wantedDocument_; });
                 FPDF_ClosePage(pdfPage);
@@ -129,7 +151,7 @@ public:
         Queue([this, page, x, y, document, selection] {
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::LinkFollowed; result->revision = selection;
-            result->linkTarget = ResolvePageLink(pdf_, page, x, y);
+            result->linkTarget = ResolvePageLink(pdf_, page, x, y, [this](int index) { return LoadPage(index); });
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
         });
     }
@@ -137,7 +159,7 @@ public:
         Queue([this, destination, document, interaction] {
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::OutlineFollowed; result->revision = interaction;
-            static_cast<DestinationLocation&>(result->linkTarget) = ResolveDestination(pdf_, destination);
+            static_cast<DestinationLocation&>(result->linkTarget) = ResolveDestination(pdf_, destination, [this](int index) { return LoadPage(index); });
             result->linkTarget.hit = true;
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
         });
@@ -151,7 +173,7 @@ public:
             LARGE_INTEGER start{}, end{}, frequency{};
             QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&start);
             auto result = std::make_unique<Result>(); result->revision = revision; result->viewVersion = viewVersion; result->page = page;
-            FPDF_PAGE pdfPage = FPDF_LoadPage(pdf_, page);
+            FPDF_PAGE pdfPage = LoadPage(page);
             if (!pdfPage) { result->message = PageFailureMessage(page, PageFailure::Read); Send(std::move(result)); continue; }
             double width = FPDF_GetPageWidth(pdfPage), height = FPDF_GetPageHeight(pdfPage);
             if (!(width > 0 && height > 0 && std::isfinite(width) && std::isfinite(height))) {
@@ -213,7 +235,7 @@ public:
             for (int step = 0; step <= count && !cancelled_ && document == wantedDocument_ && searchRevision == searchRevision_; ++step) {
                 if (step == 0 && beforeStart) continue;
                 int index = (page + (backwards ? -step : step) + count) % count;
-                FPDF_PAGE pdfPage = FPDF_LoadPage(pdf_, index);
+                FPDF_PAGE pdfPage = LoadPage(index);
                 if (!pdfPage) continue;
                 FPDF_TEXTPAGE text = FPDFText_LoadPage(pdfPage);
                 auto find = text ? FPDFText_FindStart(text, reinterpret_cast<FPDF_WIDESTRING>(query.c_str()), 0, step == 0 ? first : (backwards ? -1 : 0)) : nullptr;
@@ -243,7 +265,7 @@ public:
             if (cancelled_ || !pdf_ || document != document_ || document != wantedDocument_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::Geometry; result->page = page;
             result->copyAllowed = (FPDF_GetDocPermissions(pdf_) & 16) != 0;
-            FPDF_PAGE pdfPage = FPDF_LoadPage(pdf_, page);
+            FPDF_PAGE pdfPage = LoadPage(page);
             FPDF_TEXTPAGE text = pdfPage ? FPDFText_LoadPage(pdfPage) : nullptr;
             int count = text ? FPDFText_CountChars(text) : 0;
             if (count > 200000) result->message = L"Esta página tiene demasiado texto para seleccionar.";
@@ -268,7 +290,7 @@ public:
             if (!(FPDF_GetDocPermissions(pdf_) & 16)) result->message = L"El documento no permite copiar texto con esta contraseña.";
             else {
                 for (int i = firstPage; i <= lastPage && !cancelled_ && document == wantedDocument_; ++i) {
-                    FPDF_PAGE pdfPage = FPDF_LoadPage(pdf_, i);
+                    FPDF_PAGE pdfPage = LoadPage(i);
                     FPDF_TEXTPAGE text = pdfPage ? FPDFText_LoadPage(pdfPage) : nullptr;
                     if (!text) result->message = L"No se pudo leer todo el texto seleccionado.";
                     int total = text ? FPDFText_CountChars(text) : 0;
@@ -305,7 +327,7 @@ public:
             if (ok) { started = StartDocW(dc, &info) > 0; ok = started; }
             for (int index = first; ok && index <= last; ++index) {
                 if (cancelled_) { ok = false; break; }
-                FPDF_PAGE page = FPDF_LoadPage(pdf_, index);
+                FPDF_PAGE page = LoadPage(index, true);
                 if (!page) { ok = false; break; }
                 double w = FPDF_GetPageWidth(page), h = FPDF_GetPageHeight(page);
                 int availableW = GetDeviceCaps(dc, HORZRES), availableH = GetDeviceCaps(dc, VERTRES);

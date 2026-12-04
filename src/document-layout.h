@@ -43,6 +43,10 @@ public:
         estimateWidth_ = 612; estimateHeight_ = 792; estimated_ = false;
         maxWidth_ = 0;
     }
+    void Rotate() {
+        std::swap(estimateWidth_, estimateHeight_);
+        for (auto& size : sizes_) std::swap(size.width, size.height);
+    }
     void Learn(int page, double width, double height) {
         if (page < 0 || page >= static_cast<int>(sizes_.size()) || width <= 0 || height <= 0) return;
         sizes_[page] = {width, height};

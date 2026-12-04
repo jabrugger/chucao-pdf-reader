@@ -61,20 +61,21 @@ Inicio
 
 Funciones
   Abrir con Ctrl+O, arrastrar un PDF o pasar su ruta como argumento. El botón
-  Abrir incluye los archivos recientes y la opción de olvidar el historial.
+  Abrir muestra el selector de archivos. Los recientes aparecen en Inicio.
+  Girar con el botón de flecha circular o Ctrl+R; se recuerda por archivo.
   Índice, búsqueda, selección/copia, impresión y enlaces internos o web se
   describen en el README del repositorio.
 
 Datos locales
   %LOCALAPPDATA%\ChucaoPDFReader\reading-state.dat guarda las rutas recientes y
   la posición de lectura. No contiene contraseñas ni el texto del documento.
-  Se puede borrar desde Abrir -> Olvidar historial y posiciones, o eliminar el
+  Se puede borrar desde Opciones -> Borrar historial, o eliminar el
   archivo con Chucao cerrado.
 
 Privacidad
   El visor no tiene telemetría. Con la opción "Buscar actualizaciones al abrir"
   (desactivada por defecto) se consulta una sola vez la última release en GitHub,
-  sin descargar ni instalar nada y sin enviar identificadores. Solo un clic
+  sin enviar identificadores. La actualización automática es opcional. Solo un clic
   explícito en un enlace HTTP/HTTPS abre el navegador predeterminado.
 
 Licencias

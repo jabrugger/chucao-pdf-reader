@@ -1,7 +1,7 @@
-# Recordar la lectura — 2026-11-13
+# Recordar la lectura — 2026-12-04
 
 Al cerrar el lector o cambiar de PDF se conserva el punto de lectura del documento
-visible: página, zoom (incluido ajustar al ancho), posición vertical y centro
+visible: página, zoom (incluido ajustar al ancho), giro de lectura, posición vertical y centro
 horizontal. Al volver a abrir esa ruta se intenta recuperar la misma vista dentro
 de los límites de la ventana. Home permite volver al comienzo del documento.
 
@@ -15,6 +15,12 @@ codifican en hexadecimal UTF-8 para serializarlas de forma inequívoca: esto **n
 cifrado ni anonimización**. No contiene contraseñas, contenido del PDF ni búsquedas.
 No se sube a GitHub ni se sincroniza automáticamente entre PC. Para olvidar las
 posiciones puede eliminarse ese archivo con todas las ventanas de Chucao cerradas.
+
+El botón de giro o Ctrl+R rota la vista completa 90° hacia la derecha. El giro se
+recuerda por archivo (0°, 90°, 180° o 270°), también al cambiar de pestaña. Se guarda
+al girar, sin esperar al cierre ni al nuevo renderizado. Los perfiles anteriores
+se recuperan con su posición y zoom, con giro adicional de 0°. No se escribe el
+PDF; la impresión conserva la orientación original del documento.
 
 ## Apertura y recuperación
 
@@ -62,9 +68,12 @@ perfiles aislados en test-results. No toca el perfil real de LocalAppData.
   700 ms, límite de 128 entradas, archivos corruptos o demasiado grandes,
   recuperación y destino no escribible.
 - Siete procesos reales del lector guardan y recuperan dos documentos distintos
-  y un PDF cifrado, a zoom 300%, con posición vertical y horizontal conocidas.
+  y un PDF cifrado, a zoom 300% y giro de 90°, con posición vertical y horizontal conocidas.
   Los procesos de lectura no alteran el perfil. El PDF protegido vuelve a pedir
   contraseña en cada proceso y esta no aparece en el archivo de estado.
+- `test-rotation.ps1` verifica búsqueda, selección/copia, enlaces e índice a 90°,
+  180° y 270°, con y sin rotación propia del PDF. Comprueba el hash del original.
+  La prueba de ajustes recorre cuatro giros y la de pestañas recupera giros distintos.
 - Pasó también la regresión de contraseñas/permisos, texto, navegación, índice y
   enlaces. Se verificó la compilación con build.cmd y CMake.
 

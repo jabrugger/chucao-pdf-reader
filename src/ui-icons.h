@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-enum class UiIcon { Folder, Previous, Next, Minus, Plus, Fit, Outline, Search, Printer, Close, Pin, Moon, Sun, Info, Gear };
+enum class UiIcon { Folder, Previous, Next, Minus, Plus, Fit, Outline, Search, Printer, Close, Pin, Moon, Sun, Info, Gear, Rotate };
 
 // Central palette for every custom-drawn surface. PDF sheets stay white in both
 // themes: the document is the content, not part of the chrome.
@@ -162,6 +162,9 @@ inline void DrawUiIcon(HDC dc, RECT bounds, UiIcon icon, bool active, bool hover
         graphics.DrawEllipse(&pen, sx(a), sy(b), (c - a) * scale, (d - b) * scale);
     };
     switch (icon) {
+    case UiIcon::Rotate:
+        graphics.DrawArc(&pen, sx(3), sy(3), 14 * scale, 14 * scale, 35, 285);
+        line(17, 3, 17, 8); line(12, 8, 17, 8); break;
     case UiIcon::Gear:
         ellipse(4, 4, 16, 16); ellipse(8, 8, 12, 12);
         for (int i = 0; i < 8; ++i) {

@@ -25,6 +25,14 @@ int wmain(int argc, wchar_t** argv) {
         auto readB = second.Find(b.path, 12);
         Check(read && read->page == 37 && read->zoom == 2.5 && read->vertical == .375 && read->horizontal == .65 && read->zoomMode == 0, "Unicode, case, separators and round trip");
         Check(readB && readB->zoomMode == 2, "fit zoomMode round trip");
+        for (int rotation = 0; rotation < 4; ++rotation) {
+            a.rotation = rotation;
+            Check(first.Update(a), "save orientation");
+            auto restored = ReadingStateStore(filename).Find(a.path, a.pages);
+            Check(restored && restored->rotation == rotation && restored->page == a.page, "orientation survives a new store instance");
+        }
+        auto badRotation = a; badRotation.rotation = 4;
+        Check(!first.Update(badRotation), "invalid orientation rejected");
         a.page = 39; Check(first.Update(a) && second.Find(b.path, b.pages).has_value(), "merge does not lose other document");
         Check(!second.Find(a.path, 411), "changed page count skips stale position");
         auto invalid = a; invalid.zoom = (std::numeric_limits<double>::quiet_NaN)();
@@ -54,6 +62,10 @@ int wmain(int argc, wchar_t** argv) {
         Check(locked && first.Find(slow.path, slow.pages).has_value(), "slow save persisted");
         for (int i = 0; i < 130; ++i) { a.path = L"C:\\Libros\\" + std::to_wstring(i) + L".pdf"; Check(first.Update(a), "bounded history write"); }
         Check(first.Read().size() == 128 && !first.Find(L"C:\\Libros\\0.pdf", 410), "history evicts oldest at 128");
+        Write(filename, "ChucaoReadingState 1\n433a5c6f6c642e706466 10 2 1 .2 .5 0\n433a5c6e65772e706466 10 2 1 .2 .5 0 2\n");
+        auto legacy = first.Read();
+        Check(legacy.size() == 2 && legacy[0].rotation == 0 && legacy[1].rotation == 0 && legacy[1].zoomMode == 2,
+            "older profiles retain zoom and default to no rotation");
         Write(filename, "unknown version\n"); Check(first.Read().empty(), "unknown format ignored");
         Write(filename, "ChucaoReadingState 1\nzz 10 2 1 .2 .5 0\n00 10 2 1 .2 .5 0\n");
         Check(first.Read().empty(), "malformed path and NUL ignored");

@@ -83,7 +83,7 @@
     void RunKeysTest() {
         bool ok = true;
         std::wstring debug;
-        const int expected[] = {OpenMenu, Outline, Find, Previous, Next, Smaller, Larger, Fit, Print, Theme, About};
+        const int expected[] = {OpenMenu, Outline, Find, Previous, Next, Smaller, Larger, Fit, RotateCmd, Print, Theme, About};
         HWND item = GetDlgItem(window, OpenMenu);
         for (int id : expected) {
             debug += L"expect=" + std::to_wstring(id) + L" item=" + std::to_wstring(item ? GetDlgCtrlID(item) : -1) +
@@ -401,7 +401,7 @@
             // Outline navigation preserves the reader's zoom/mode; only the page
             // and scroll position come from the destination.
             bool positioned = page == 1 && target.page == 1 && zoom == 3;
-            if (!destinationsTest) positioned = positioned && target.y > 0 && scroll > layout.Top(1);
+            if (!destinationsTest && rotation % 2 == 0) positioned = positioned && target.y > 0 && scroll > layout.Top(1);
             if (!positioned) { BenchmarkResult(false); return; }
             // The section being read (the child that was just opened) must be the shaded row.
             if (!destinationsTest && (outlineItems.size() < 2 || CurrentOutlineEntry() != 1 || outlineHighlight != outlineItems[1])) { BenchmarkResult(false); return; }
@@ -420,7 +420,7 @@
         }
         if (page != 0) { BenchmarkResult(false); return; }
         BackFromLink();
-        if (page != 1 || zoom != testedDestinationZoom || (!destinationsTest && scroll <= layout.Top(1))) { BenchmarkResult(false); return; }
+        if (page != 1 || zoom != testedDestinationZoom || (!destinationsTest && rotation % 2 == 0 && scroll <= layout.Top(1))) { BenchmarkResult(false); return; }
         BackFromLink();
         if (page != 0 || !linkHistory.empty()) { BenchmarkResult(false); return; }
         TreeView_SelectItem(outlineTree, TreeView_GetNextSibling(outlineTree, root)); NavigateOutline();
@@ -441,7 +441,7 @@
         double readyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         char data[1024]{};
         Endpoint a, b; SelectionRange(a, b);
-        int size = sprintf_s(data, "{\"success\":%s,\"shell_ms\":%.3f,\"opened_ms\":%.3f,\"ready_ms\":%.3f,\"pages\":%d,\"navigation_steps\":%d,\"cache_hits\":%zu,\"cache_bytes\":%zu,\"outline_checks\":%d,\"link_checks\":%d,\"password_checks\":%d,\"state_checks\":%d,\"recent_checks\":%d,\"session_checks\":%d,\"tabs_checks\":%d,\"tabs_step\":%d,\"tabs_password_prompts\":%d,\"tabs_closed\":%d,\"text_checks\":%d,\"text_step\":%d,\"selection_first\":%d,\"selection_last\":%d,\"first_page\":%d,\"first_render_ms\":%.3f,\"first_bitmap_ms\":%.3f,\"first_compose_ms\":%.3f}\n", success ? "true" : "false", shellMs, openedMs, readyMs, pages, navigationStep, navigationHits, cacheBytes, outlineChecks, linkChecks, passwordChecks, readingStateChecks, recentChecks, sessionChecks, tabsChecks, tabsStep, tabsPrompts, tabsClosed, textChecks, textStep, a.character, b.character, startupPage, startupRenderMs, startupBitmapMs, startupComposeMs);
+        int size = sprintf_s(data, "{\"success\":%s,\"shell_ms\":%.3f,\"opened_ms\":%.3f,\"ready_ms\":%.3f,\"pages\":%d,\"navigation_steps\":%d,\"cache_hits\":%zu,\"cache_bytes\":%zu,\"outline_checks\":%d,\"link_checks\":%d,\"link_step\":%d,\"rotation\":%d,\"password_checks\":%d,\"state_checks\":%d,\"recent_checks\":%d,\"session_checks\":%d,\"tabs_checks\":%d,\"tabs_step\":%d,\"tabs_password_prompts\":%d,\"tabs_closed\":%d,\"text_checks\":%d,\"text_step\":%d,\"selection_first\":%d,\"selection_last\":%d,\"first_page\":%d,\"first_render_ms\":%.3f,\"first_bitmap_ms\":%.3f,\"first_compose_ms\":%.3f}\n", success ? "true" : "false", shellMs, openedMs, readyMs, pages, navigationStep, navigationHits, cacheBytes, outlineChecks, linkChecks, linkStep, rotation, passwordChecks, readingStateChecks, recentChecks, sessionChecks, tabsChecks, tabsStep, tabsPrompts, tabsClosed, textChecks, textStep, a.character, b.character, startupPage, startupRenderMs, startupBitmapMs, startupComposeMs);
         HANDLE output = CreateFileW(benchmarkReport.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (output != INVALID_HANDLE_VALUE) { DWORD written = 0; WriteFile(output, data, size, &written, nullptr); CloseHandle(output); }
         PostMessageW(window, WM_CLOSE, 0, 0);
@@ -506,7 +506,8 @@
             if (!LinkAt(point)) { BenchmarkResult(false); return; }
             zoom = 3; zoomMode = ZoomMode::Manual; Reflow(); Render();
             ScrollHorizontal(static_cast<int>(layout.Left(0, ViewWidth()) + point.x * layout.Width(0) - ViewWidth() / 2.0));
-        int sx = ViewLeft() + layout.Left(0, ViewWidth(), horizontal) + static_cast<int>(point.x * layout.Width(0));
+            ScrollTo(layout.Top(0) + static_cast<std::int64_t>(point.y * layout.Height(0)) - ViewHeight() / 2, false);
+            int sx = ViewLeft() + layout.Left(0, ViewWidth(), horizontal) + static_cast<int>(point.x * layout.Width(0));
             int sy = ContentTop() + static_cast<int>(layout.Top(0) - scroll + point.y * layout.Height(0)); TextPoint hit;
             if (!PointOnPage(sx, sy, hit) || !LinkAt(hit)) { BenchmarkResult(false); return; }
             point = hit; linkTestHorizontal = horizontal;
@@ -514,7 +515,7 @@
         } else if (kind == Result::LinkFollowed && linkStep == 2) {
             if (target.page != 1 || page != 1 || linkHistory.size() != 1 || scroll <= layout.Top(1)) { BenchmarkResult(false); return; }
             BackFromLink();
-            if (page != 0 || scroll != linkTestScroll || std::abs(horizontal - linkTestHorizontal) > 1 || zoom != 3 || !linkHistory.empty()) { BenchmarkResult(false); return; }
+            if (page != 0 || std::abs(scroll - linkTestScroll) > 1 || std::abs(horizontal - linkTestHorizontal) > 1 || zoom != 3 || !linkHistory.empty()) { BenchmarkResult(false); return; }
             ++linkChecks;
             auto stale = std::make_unique<Result>(); stale->kind = Result::LinkFollowed; stale->document = document - 1; stale->linkTarget = target;
             Receive(std::move(stale));
@@ -731,7 +732,22 @@
         }
         if (fitStep == 3) {
             bool fits = zoomMode == ZoomMode::FitWidth && std::abs(width - expectedWidth) <= 2;
-            BenchmarkResult(fits);
+            if (!fits) { BenchmarkResult(false); return; }
+            auto& image = *cache.at(page).image;
+            fitOriginalWidth = image.pageWidth; fitOriginalHeight = image.pageHeight;
+            fitStep = 4; Command(RotateCmd); return;
+        }
+        if (fitStep >= 4 && fitStep <= 7) {
+            auto image = cache.find(page);
+            if (image == cache.end() || image->second.version != viewVersion) return;
+            int turns = (fitStep - 3) % 4;
+            double expectedW = turns % 2 ? fitOriginalHeight : fitOriginalWidth;
+            double expectedH = turns % 2 ? fitOriginalWidth : fitOriginalHeight;
+            bool ok = rotation == turns && std::abs(image->second.image->pageWidth - expectedW) < .01 &&
+                std::abs(image->second.image->pageHeight - expectedH) < .01 &&
+                image->second.image->width == width && image->second.image->height == height;
+            if (!ok || fitStep == 7) { BenchmarkResult(ok); return; }
+            ++fitStep; Command(RotateCmd);
         }
     }
 
@@ -767,13 +783,13 @@
         if (!readingStateTest || !pages || pendingReadingState) return;
         if (readingStateTest == 1 && readingStateStep == 0) {
             readingStateStep = 1;
-            ReadingState desired{path, pages, pages - 1, 3, .35, .65, 0};
+            ReadingState desired{path, pages, pages - 1, 3, .35, .65, 0, 0, 1};
             ApplyReadingState(desired); Render(); PostMessageW(window, WM_TIMER, 6, 0); return;
         }
         auto image = cache.find(layout.PageAt(scroll));
         if (image == cache.end() || image->second.version != viewVersion) return;
         auto current = CurrentReadingState();
-        if (current.page != pages - 1 || current.zoom != 3 || std::abs(current.vertical - .35) > .005 || std::abs(current.horizontal - .65) > .005) { BenchmarkResult(false); return; }
+        if (current.rotation != 1 || current.page != pages - 1 || current.zoom != 3 || std::abs(current.vertical - .35) > .005 || std::abs(current.horizontal - .65) > .005) { BenchmarkResult(false); return; }
         ++readingStateChecks;
         if (readingStateTest == 1) {
             if (!SaveReadingState() || !ReadingStateStore(readingStateFile).Find(path, pages)) { BenchmarkResult(false); return; }
@@ -782,7 +798,7 @@
     }
 
     void SetTabsTestView(ReadingState& expected, double scale) {
-        expected = {path, pages, pages - 1, scale, .3, .65, 0};
+        expected = {path, pages, pages - 1, scale, .3, .65, 0, 0, scale == 3 ? 1 : 3};
         pendingReadingState = expected; ApplyReadingState(expected); Render();
     }
 

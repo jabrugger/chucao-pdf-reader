@@ -138,6 +138,7 @@ if (!$fitProcess.WaitForExit(15000)) { $fitProcess.Kill(); throw 'La prueba de a
 if ($fitProcess.ExitCode -ne 0) { throw 'Falló la prueba de ajuste de página/alto.' }
 $fitResult = [IO.File]::ReadAllText($fitReport) | ConvertFrom-Json
 if (!$fitResult.success) { throw 'Los modos ajustar a página, alto y ancho no coincidieron.' }
+& "$PSScriptRoot/test-rotation.ps1" -Executable $Executable
 foreach ($name in @('sample.pdf', 'mixed-pages.pdf')) {
     & ([IO.Path]::Combine($PSScriptRoot, 'benchmark-open.ps1')) -Executable $Executable -Pdf ([IO.Path]::Combine($root, 'test-results', $name)) -Runs 1 -Navigation
 }

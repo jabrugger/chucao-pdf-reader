@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <fpdf_doc.h>
 #include <algorithm>
 #include <cmath>
@@ -98,10 +99,11 @@ inline PdfDestination ReadDestination(FPDF_DOCUMENT pdf, FPDF_DEST destination) 
     return result;
 }
 // Only the chosen target page is loaded. Conversion includes CropBox and rotation.
-inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestination& destination) {
+inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestination& destination,
+    const std::function<FPDF_PAGE(int)>& loadPage = {}) {
     DestinationLocation result;
     if (destination.page < 0 || destination.page >= FPDF_GetPageCount(pdf)) return result;
-    auto page = FPDF_LoadPage(pdf, destination.page); if (!page) return result;
+    auto page = loadPage ? loadPage(destination.page) : FPDF_LoadPage(pdf, destination.page); if (!page) return result;
     result.coordinates = ReadPageCoordinates(page);
     result.width = FPDF_GetPageWidth(page); result.height = FPDF_GetPageHeight(page);
     if (result.width > 0 && result.height > 0 && std::isfinite(result.width) && std::isfinite(result.height)) {
@@ -150,8 +152,9 @@ inline DestinationLocation ResolveDestination(FPDF_DOCUMENT pdf, const PdfDestin
                 hasX ? destination.x : defaultX, hasY ? destination.y : defaultY, &x, &y)) {
             // Explicit FitH/FitBH/FitV/FitBV coordinates take precedence over the box edge.
             if (destination.view != PDFDEST_VIEW_FITR) {
-                if (hasX) result.x = std::max(0.0, std::min(1.0, x / 100000.0));
-                if (hasY) result.y = std::max(0.0, std::min(1.0, y / 100000.0));
+                // A PDF X or Y coordinate can affect either display axis after a quarter turn.
+                result.x = std::max(0.0, std::min(1.0, x / 100000.0));
+                result.y = std::max(0.0, std::min(1.0, y / 100000.0));
             }
         }
         // FitH/FitBH omit their top coordinate and FitV/FitBV their left one when

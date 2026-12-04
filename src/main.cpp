@@ -9,6 +9,7 @@
 #include <oleacc.h>
 #include <oleauto.h>
 #include <fpdfview.h>
+#include <fpdf_edit.h>
 #include <fpdf_text.h>
 #include <fpdf_progressive.h>
 #include "document-layout.h"
@@ -140,6 +141,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     app.outlineFilterTest = outlineFilterTest;
     app.windowTest = windowTest;
     app.fitTest = fitTest;
+    if (benchmark) for (int i = 4; i < argc; ++i)
+        for (int turn = 1; turn <= 3; ++turn)
+            if (std::wstring(argv[i]) == L"--test-rotation=" + std::to_wstring(turn)) app.testRotation = turn;
     app.updatesTest = updatesTest;
     if (updatesTest) { app.updatesTestFile = argv[2]; app.benchmarkReport = argv[3]; }
     app.readingStateEnabled = !benchmark && !shellBenchmark;
@@ -311,6 +315,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             else if (ctrl && msg.wParam == '0') command = Fit;
             else if (ctrl && msg.wParam == '1') command = FitPageCmd;
             else if (ctrl && msg.wParam == '2') command = FitHeightCmd;
+            else if (ctrl && msg.wParam == 'R') command = RotateCmd;
             else if (ctrl && msg.wParam == VK_TAB) command = GetKeyState(VK_SHIFT) < 0 ? PrevTabCmd : NextTabCmd;
             else if (ctrl && GetKeyState(VK_MENU) >= 0 && (msg.wParam == VK_F4 || (!edit && msg.wParam == 'W'))) command = CloseTabCmd;
             else if (ctrl && !edit && msg.wParam == 'T') command = NewTabCmd;

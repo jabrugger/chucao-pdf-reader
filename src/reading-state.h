@@ -16,6 +16,7 @@ struct ReadingState {
     double zoom = 0, vertical = 0, horizontal = .5;
     int gap = 0;
     int zoomMode = 0; // 0 = legacy/manual, 1 = FitWidth, 2 = FitPage, 3 = FitHeight, 4 = TwoThirds
+    int rotation = 0; // Clockwise quarter turns, view only.
 };
 
 // Local metadata only: never document contents, search queries or passwords.
@@ -29,7 +30,7 @@ class ReadingStateStore {
             std::isfinite(s.vertical) && s.vertical >= 0 && s.vertical <= 1 &&
             std::isfinite(s.horizontal) && s.horizontal >= 0 && s.horizontal <= 1 && s.gap >= -24 && s.gap <= 24 &&
             (s.gap == 0 || s.vertical == 0 || s.vertical == 1) &&
-            s.zoomMode >= 0 && s.zoomMode <= 4;
+            s.zoomMode >= 0 && s.zoomMode <= 4 && s.rotation >= 0 && s.rotation <= 3;
     }
     static std::string Encode(const std::wstring& value) {
         int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
@@ -61,7 +62,7 @@ class ReadingStateStore {
         for (const auto& state : entries) {
             output << Encode(state.path) << '\t' << state.pages << '\t' << state.page << '\t' << state.zoom << '\t'
                 << state.vertical << '\t' << state.horizontal << '\t' << state.gap;
-            if (state.zoomMode > 0) output << '\t' << state.zoomMode;
+            output << '\t' << state.zoomMode << '\t' << state.rotation;
             output << '\n';
         }
         return output.str();
@@ -93,6 +94,7 @@ public:
             ReadingState state; std::string key, extra;
             if (!(fields >> key >> state.pages >> state.page >> state.zoom >> state.vertical >> state.horizontal >> state.gap)) continue;
             if (!(fields >> state.zoomMode)) { fields.clear(); state.zoomMode = 0; }
+            if (!(fields >> state.rotation)) { fields.clear(); state.rotation = 0; }
             if (fields >> extra) continue;
             state.path = Decode(key); if (!Valid(state)) continue;
             state.path = NormalizePath(state.path); if (!Valid(state)) continue;

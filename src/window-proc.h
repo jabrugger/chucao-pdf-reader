@@ -22,7 +22,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             {L"Mostrar u ocultar el índice (Ctrl+B)", Outline}, {L"Buscar en el documento (Ctrl+F)", Find},
             {L"Página anterior", Previous}, {L"Página siguiente", Next}, {L"Alejar", Smaller},
             {L"Acercar", Larger}, {L"Ajustar al ancho (Ctrl+0); página (Ctrl+1); alto (Ctrl+2)", Fit},
-            {L"Imprimir (Ctrl+P)", Print}};
+            {L"Girar 90° (Ctrl+R)", RotateCmd}, {L"Imprimir (Ctrl+P)", Print}};
         for (const auto& button : buttons) app->IconButton(window, button.id, button.text);
         app->IconButton(window, Theme, L"Opciones de tema y sesión");
         app->IconButton(window, About, L"Acerca de Chucao (F1)");
@@ -44,7 +44,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         struct Accessible { int id; const wchar_t* name; };
         const Accessible names[] = {{OpenMenu, L"Abrir PDF y recientes"}, {Outline, L"Mostrar u ocultar el índice"},
             {Find, L"Buscar en el documento"}, {Previous, L"Página anterior"}, {Next, L"Página siguiente"},
-            {Smaller, L"Alejar"}, {Larger, L"Acercar"}, {Fit, L"Ajustar al ancho, a la página o al alto"}, {Print, L"Imprimir"},
+            {Smaller, L"Alejar"}, {Larger, L"Acercar"}, {Fit, L"Ajustar al ancho, a la página o al alto"}, {RotateCmd, L"Girar 90 grados"}, {Print, L"Imprimir"},
             {Theme, L"Opciones de tema y sesión"}, {About, L"Acerca de Chucao"}};
         for (const auto& entry : names) SetAccessibleName(GetDlgItem(window, entry.id), entry.name);
         app->findLabel = CreateWindowW(L"STATIC", L"Buscar", WS_CHILD, 0, 0, 1, 1, window, nullptr, nullptr, nullptr);

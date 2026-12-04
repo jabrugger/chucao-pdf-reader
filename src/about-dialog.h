@@ -57,6 +57,7 @@ INT_PTR CALLBACK AboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 {L"Ctrl+0", L"Ajustar al ancho"},
                 {L"Ctrl+1", L"Ajustar a la página"},
                 {L"Ctrl+2", L"Ajustar al alto"},
+                {L"Ctrl+R", L"Girar 90°"},
                 {L"+ / -", L"Acercar / alejar"},
                 {L"Ctrl+rueda", L"Zoom con la rueda"},
                 {L"Espacio / Mayús+Espacio", L"Avanzar / retroceder una pantalla"},
