@@ -27,6 +27,18 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
   antiguos, persistencia con contraseña y pestañas con giros distintos: OK.
   El hash de los PDF permanece igual.
 
+## Acción de historial en Inicio
+
+- [x] Mover «Borrar historial» a la derecha del título «Recientes», con texto discreto.
+- [x] Quitar la acción de Opciones y verificar vista, visibilidad y borrado.
+  Capturas revisadas en claro y oscuro; recientes, sesión, temas y ayudas: OK.
+
+## Lectura: próximas funciones acordadas
+
+- [x] Pantalla completa con F11 y recuperación de la ventana anterior.
+- [x] Búsqueda avanzada: opciones, contador y resaltado de coincidencias.
+- [x] Miniaturas bajo demanda en el panel lateral, con caché acotada.
+
 ## Próxima tanda, en orden
 
 - [x] Evitar ayudas abiertas permanentemente: foco inicial en el tema seleccionado,
@@ -46,10 +58,9 @@ antes de cada tanda y registrar allí las correcciones y su validación.
 
 - [x] Issue #1: cursor de mano y respuesta de color en los enlaces de Opciones.
   Verificado con el diagnóstico de temas y capturas de las tres acciones.
-- [ ] Issue #2: confirmar visualmente en Windows 10 el repintado de títulos.
-  Implementada la invalidación del marco tras reactivar el repintado, tanto en
-  el lector como en Opciones. Probado el ciclo claro/oscuro/claro; falta la
-  validación del marco nativo en el entorno reportado.
+- [x] Issue #2: repintado de títulos al cambiar de tema.
+  Jorge confirmó la prueba manual y la resolución el 2026-12-04.
+  Issue cerrada como completada en GitHub.
 - [x] Limpiar mensajes antiguos del actualizador y reiniciar el ticket manual
   al recibir el resultado. La espera del hilo sigue al final del proceso para
   que no demore la destrucción de la ventana.

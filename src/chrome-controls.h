@@ -12,15 +12,23 @@ LRESULT CALLBACK OutlineProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     auto paint = [&](HDC dc) {
         RECT rc{}; GetClientRect(window, &rc);
         SetDCBrushColor(dc, UiTheme().bar); FillRect(dc, &rc, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-        SelectObject(dc, app->strongFont); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, UiTheme().ink);
-        RECT title{app->D(20), 0, rc.right - app->D(80), app->D(48)}; DrawTextW(dc, L"Contenido", -1, &title, DT_SINGLELINE | DT_VCENTER);
         RECT rule{rc.right - 1, 0, rc.right, rc.bottom}; SetDCBrushColor(dc, UiTheme().line);
         FillRect(dc, &rule, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     };
     switch (message) {
-    case WM_CREATE:
-        app->IconButton(window, OutlinePin, L"Fijar el índice abierto");
-        app->IconButton(window, OutlineClose, L"Plegar el índice (Ctrl+B)");
+    case WM_CREATE: {
+        HWND outlineTab = CreateWindowW(L"BUTTON", L"Índice", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | BS_FLAT,
+            0, 0, 1, 1, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(NavigationModeCmd)), nullptr, nullptr);
+        SetWindowTheme(outlineTab, L"", L"");
+        SetWindowSubclass(outlineTab, IconButtonProc, 1, 0);
+        SetAccessibleName(outlineTab, L"Índice del documento");
+        HWND thumbsTab = CreateWindowW(L"BUTTON", L"Miniaturas", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | BS_FLAT,
+            0, 0, 1, 1, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ThumbnailsCmd)), nullptr, nullptr);
+        SetWindowTheme(thumbsTab, L"", L"");
+        SetWindowSubclass(thumbsTab, IconButtonProc, 1, 0);
+        SetAccessibleName(thumbsTab, L"Miniaturas de páginas");
+        app->IconButton(window, OutlinePin, L"Fijar el panel abierto");
+        app->IconButton(window, OutlineClose, L"Plegar el panel (Ctrl+B)");
         app->outlineFilter = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
             0, 0, 1, 1, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(OutlineFilterId)), nullptr, nullptr);
         SendMessageW(app->outlineFilter, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Filtrar el índice"));
@@ -35,15 +43,25 @@ LRESULT CALLBACK OutlineProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             TVS_LINESATROOT | TVS_HASBUTTONS | TVS_FULLROWSELECT, 0, 0, 1, 1, window, nullptr, nullptr, nullptr);
         SetWindowSubclass(app->outlineTree, OutlineTreeProc, 1, 0);
         app->outlineLabel = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 8, 0, 1, 1, window, nullptr, nullptr, nullptr);
+        app->thumbnailView = CreateWindowExW(0, L"ChucaoThumbnails", L"Miniaturas de páginas", WS_CHILD | WS_VSCROLL | WS_TABSTOP,
+            0, 0, 1, 1, window, nullptr, GetModuleHandleW(nullptr), app);
+        SetAccessibleName(app->thumbnailView, L"Miniaturas de páginas");
         app->StyleOutline(); return 0;
+    }
     case WM_SIZE: {
         RECT rc{}; GetClientRect(window, &rc);
+        MoveWindow(GetDlgItem(window, NavigationModeCmd), app->D(10), app->D(8), app->D(52), app->D(32), FALSE);
+        MoveWindow(GetDlgItem(window, ThumbnailsCmd), app->D(64), app->D(8), app->D(84), app->D(32), FALSE);
         MoveWindow(GetDlgItem(window, OutlinePin), rc.right - app->D(80), app->D(6), app->D(36), app->D(36), FALSE);
         MoveWindow(GetDlgItem(window, OutlineClose), rc.right - app->D(42), app->D(6), app->D(36), app->D(36), FALSE);
         MoveWindow(app->outlineFilter, app->D(12), app->D(52), std::max<LONG>(1, rc.right - app->D(24) - app->D(32)), app->D(28), FALSE);
         MoveWindow(GetDlgItem(window, OutlineFilterClear), rc.right - app->D(40), app->D(52), app->D(28), app->D(28), FALSE);
         MoveWindow(app->outlineTree, app->D(12), app->D(88), std::max<LONG>(1, rc.right - app->D(24)), std::max<LONG>(1, rc.bottom - app->D(132)), FALSE);
-        MoveWindow(app->outlineLabel, app->D(20), std::max<LONG>(0, rc.bottom - app->D(36)), std::max<LONG>(1, rc.right - app->D(32)), app->D(28), FALSE); return 0;
+        MoveWindow(app->outlineLabel, app->D(20), std::max<LONG>(0, rc.bottom - app->D(36)), std::max<LONG>(1, rc.right - app->D(32)), app->D(28), FALSE);
+        MoveWindow(app->thumbnailView, app->D(6), app->D(50), std::max<LONG>(1, rc.right - app->D(13)), std::max<LONG>(1, rc.bottom - app->D(56)), FALSE);
+        app->SyncThumbScrollBar();
+        if (app->ThumbnailsVisible()) app->RequestVisibleThumbnails();
+        return 0;
     }
     case WM_COMMAND:
         if (LOWORD(wp) == OutlineFilterId && HIWORD(wp) == EN_CHANGE) { app->ApplyOutlineFilter(); return 0; }
@@ -79,7 +97,112 @@ LRESULT CALLBACK OutlineProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE: app->SetOutlinePinned(false); SetFocus(app->window); return 0;
-    case WM_DESTROY: app->outlineWindow = app->outlineTree = app->outlineLabel = app->outlineFilter = nullptr; return 0;
+    case WM_DESTROY: app->outlineWindow = app->outlineTree = app->outlineLabel = app->outlineFilter = app->thumbnailView = nullptr; return 0;
+    }
+    return DefWindowProcW(window, message, wp, lp);
+}
+
+LRESULT CALLBACK ThumbnailProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    auto app = reinterpret_cast<Reader*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_NCCREATE) {
+        app = static_cast<Reader*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+    }
+    if (!app) return DefWindowProcW(window, message, wp, lp);
+    switch (message) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{}; HDC dc = BeginPaint(window, &ps);
+        RECT rc{}; GetClientRect(window, &rc);
+        app->PaintThumbnails(dc, rc);
+        EndPaint(window, &ps); return 0;
+    }
+    case WM_PRINTCLIENT: {
+        RECT rc{}; GetClientRect(window, &rc);
+        app->PaintThumbnails(reinterpret_cast<HDC>(wp), rc); return 0;
+    }
+    case WM_LBUTTONDOWN: {
+        SendMessageW(GetAncestor(window, GA_ROOT), WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
+        SetFocus(window);
+        int index = app->ThumbHitTest(GET_Y_LPARAM(lp));
+        if (index >= 0) {
+            app->thumbFocus = index;
+            app->ChangePage(index);
+            if (app->outlinePeek) SetFocus(app->window);
+            InvalidateRect(window, nullptr, FALSE);
+        }
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        if (!GetPropW(window, L"ChucaoThumbTrack")) {
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+            if (TrackMouseEvent(&track)) SetPropW(window, L"ChucaoThumbTrack", reinterpret_cast<HANDLE>(1));
+        }
+        int hover = app->ThumbHitTest(GET_Y_LPARAM(lp));
+        if (hover != app->thumbHover) { app->thumbHover = hover; InvalidateRect(window, nullptr, FALSE); }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        RemovePropW(window, L"ChucaoThumbTrack");
+        if (app->thumbHover != -1) { app->thumbHover = -1; InvalidateRect(window, nullptr, FALSE); }
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT pt{}; GetCursorPos(&pt); ScreenToClient(window, &pt);
+            if (app->ThumbHitTest(pt.y) >= 0) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
+        }
+        break;
+    case WM_MOUSEWHEEL:
+        app->ScrollThumbnails(app->thumbScroll - MulDiv(GET_WHEEL_DELTA_WPARAM(wp), app->D(88), WHEEL_DELTA));
+        return 0;
+    case WM_VSCROLL: {
+        RECT rc{}; GetClientRect(window, &rc);
+        int cell = app->ThumbCellHeight(), pageStep = std::max(cell, static_cast<int>(rc.bottom) - cell / 2);
+        SCROLLINFO info{sizeof(info), SIF_ALL}; GetScrollInfo(window, SB_VERT, &info);
+        int next = app->thumbScroll;
+        switch (LOWORD(wp)) {
+        case SB_LINEUP: next -= cell / 2; break;
+        case SB_LINEDOWN: next += cell / 2; break;
+        case SB_PAGEUP: next -= pageStep; break;
+        case SB_PAGEDOWN: next += pageStep; break;
+        case SB_TOP: next = 0; break;
+        case SB_BOTTOM: next = app->MaxThumbScroll(); break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: next = info.nTrackPos; break;
+        }
+        app->ScrollThumbnails(next);
+        return 0;
+    }
+    case WM_KEYDOWN: {
+        if (!app->pages) return 0;
+        int current = app->thumbFocus >= 0 && app->thumbFocus < app->pages ? app->thumbFocus : app->page;
+        int next = current;
+        switch (wp) {
+        case VK_UP: next = std::max(0, current - 1); break;
+        case VK_DOWN: next = std::min(app->pages - 1, current + 1); break;
+        case VK_PRIOR: next = std::max(0, current - 3); break;
+        case VK_NEXT: next = std::min(app->pages - 1, current + 3); break;
+        case VK_HOME: next = 0; break;
+        case VK_END: next = app->pages - 1; break;
+        case VK_RETURN: case VK_SPACE:
+            app->thumbFocus = current; app->ChangePage(current);
+            if (app->outlinePeek) SetFocus(app->window);
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        default: return DefWindowProcW(window, message, wp, lp);
+        }
+        app->thumbFocus = next;
+        app->EnsureThumbIndexVisible(next);
+        InvalidateRect(window, nullptr, FALSE);
+        return 0;
+    }
+    case WM_SETFOCUS:
+        if (app->thumbFocus < 0 || app->thumbFocus >= app->pages) app->thumbFocus = app->page;
+        InvalidateRect(window, nullptr, FALSE); return 0;
+    case WM_KILLFOCUS:
+    case WM_UPDATEUISTATE:
+        InvalidateRect(window, nullptr, FALSE); return 0;
+    case WM_DESTROY:
+        RemovePropW(window, L"ChucaoThumbTrack"); return 0;
     }
     return DefWindowProcW(window, message, wp, lp);
 }
@@ -123,7 +246,7 @@ LRESULT CALLBACK OutlineTreeProc(HWND window, UINT message, WPARAM wp, LPARAM lp
 
 LRESULT CALLBACK FlatButtonProc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     int id = GetDlgCtrlID(window);
-    bool link = id == IDC_SETTINGS_CHECK_NOW || id == IDC_SETTINGS_DEFAULTAPPS || id == IDC_SETTINGS_CLEAR;
+    bool link = id == IDC_SETTINGS_CHECK_NOW || id == IDC_SETTINGS_DEFAULTAPPS;
     if (link && message == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && IsWindowEnabled(window)) {
         SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE;
     }
@@ -195,6 +318,10 @@ LRESULT CALLBACK IconButtonProc(HWND window, UINT message, WPARAM wp, LPARAM lp,
     };
     // Owner-drawn buttons still get a classic 3D highlight from the button
     // class. Remove the non-client inset and paint the whole control ourselves.
+    int id = GetDlgCtrlID(window);
+    if (message == WM_SETCURSOR && (id == ForgetHistory || id == NavigationModeCmd || id == ThumbnailsCmd)) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE;
+    }
     if (message == WM_NCCALCSIZE) return 0;
     if (message == WM_NCPAINT) return 0;
     if (message == WM_ERASEBKGND) return 1;

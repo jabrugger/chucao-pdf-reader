@@ -79,7 +79,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         SetAccessibleName(GetDlgItem(dialog, IDC_SETTINGS_CHECK_NOW), L"Buscar actualizaciones ahora");
         for (int id : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK,
                 IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_AUTO_UPDATE,
-                IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
+                IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS}) {
             HWND button = GetDlgItem(dialog, id);
             SetWindowTheme(button, L"", L"");
             SetWindowSubclass(button, FlatButtonProc, 1, 0);
@@ -116,6 +116,13 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 SelectObject(dc, old); ReleaseDC(option, dc);
                 // The checkbox renderer reserves 25 logical pixels before the label.
                 int x = bounds.left + (hint.id == IDC_SETTINGS_HELP_THEME ? 0 : app->D(25)) + size.cx + app->D(5);
+                if (hint.id != IDC_SETTINGS_HELP_THEME) {
+                    // Trim the checkbox width so it ends right before its '?' help button;
+                    // otherwise repainting the checkbox overwrites the sibling '?' icon.
+                    int optionWidth = std::max(app->D(24), x - static_cast<int>(bounds.left) - app->D(2));
+                    SetWindowPos(option, nullptr, 0, 0, optionWidth, bounds.bottom - bounds.top,
+                        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
                 RECT helpBounds{}; GetClientRect(button, &helpBounds);
                 SetWindowPos(button, nullptr, x, bounds.top, helpBounds.right, bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 SetPropW(button, L"ChucaoHelpTarget", option);
@@ -261,7 +268,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 DrawFocusRect(dc, &rect);
             return TRUE;
         }
-        if (item->CtlID != IDC_SETTINGS_DEFAULTAPPS && item->CtlID != IDC_SETTINGS_CLEAR && item->CtlID != IDC_SETTINGS_CHECK_NOW) return FALSE;
+        if (item->CtlID != IDC_SETTINGS_DEFAULTAPPS && item->CtlID != IDC_SETTINGS_CHECK_NOW) return FALSE;
         HDC dc = item->hDC;
         RECT rect = item->rcItem;
         SetDCBrushColor(dc, UiTheme().bar);
@@ -337,11 +344,6 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(dialog, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
                 SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudo abrir la configuración de Windows.");
             return TRUE;
-        }
-        if (id == IDC_SETTINGS_CLEAR && HIWORD(wp) == BN_CLICKED) {
-            // Confirm over the Options dialog, not over the main window that this
-            // modal dialog has disabled.
-            app->ClearReadingHistory(true, dialog); return TRUE;
         }
         if (id == IDC_SETTINGS_ASSOCIATE && HIWORD(wp) == BN_CLICKED) {
             bool want = !SettingChecked(dialog, IDC_SETTINGS_ASSOCIATE);

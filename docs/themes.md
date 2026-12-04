@@ -95,8 +95,8 @@ ciclo claro/oscuro/claro del diálogo, con capturas locales en
 y la prueba de interfaz del lector.
 
 Tras `WM_SETREDRAW`, el lector y Opciones invalidan también el marco con
-`RDW_FRAME`. Falta confirmar visualmente los títulos en Windows 10 antes de
-cerrar la issue #2.
+`RDW_FRAME`. El 2026-12-04 Jorge confirmó la prueba manual y que el problema
+está resuelto. La issue #2 quedó cerrada como completada en GitHub.
 # Opciones compactas — 2026-12-03
 
 Las seis ayudas aparecen junto al texto de su opción. Los iconos son círculos

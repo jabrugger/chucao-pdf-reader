@@ -15,14 +15,14 @@ crea:
 
 ```text
 dist/
-  Chucao-0.2.24-win-x64/
+  Chucao-0.2.25-win-x64/
     Chucao.exe
     pdfium.dll
     LEEME.txt
     LICENSE
     THIRD-PARTY-NOTICES.md
     licenses/…
-  Chucao-0.2.24-win-x64.zip
+  Chucao-0.2.25-win-x64.zip
 ```
 
 `Chucao.exe` lleva el manifiesto de Windows incrustado (Common Controls v6 y
@@ -71,8 +71,7 @@ publicar:
   advertencia al abrirlo en otra PC; firmar el binario queda pendiente.
 - Datos locales: `%LOCALAPPDATA%\ChucaoPDFReader\reading-state.dat` guarda rutas
   recientes y posiciones, y `last-session.dat` la última sesión si se activó esa
-  opción (no contraseñas ni contenido). Se pueden borrar desde **Opciones →
-  Olvidar recientes y posiciones guardadas** o eliminando los archivos con el
+  opción (no contraseñas ni contenido). Se pueden borrar desde **Inicio → Borrar historial** o eliminando los archivos con el
   lector cerrado.
 - Espacio en disco del paquete descomprimido: alrededor de 11 MiB.
 

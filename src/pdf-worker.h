@@ -3,7 +3,7 @@
 // Internal fragment of main.cpp: include it only from there, after the Windows/PDFium headers.
 namespace {
 struct Result {
-    enum Kind { Image, Opened, Password, Failure, Search, Printed, Geometry, Copied, OutlineReady, LinksReady, LinkFollowed, OutlineFollowed, Closed } kind = Failure;
+    enum Kind { Image, Opened, Password, Failure, Search, Printed, Geometry, Copied, OutlineReady, LinksReady, LinkFollowed, OutlineFollowed, Closed, SearchCount, SearchHighlights, Thumbnail } kind = Failure;
     DocumentOutline outline;
     PageCoordinates coordinates;
     std::vector<PageLink> links;
@@ -14,6 +14,8 @@ struct Result {
     double milliseconds = 0;
     double scale = 1;
     double pageWidth = 0, pageHeight = 0;
+    int ordinal = 0;
+    bool complete = false;
     bool copyAllowed = false;
     bool printAllowed = false;
     std::vector<TextBox> boxes;
@@ -49,9 +51,57 @@ class PdfWorker {
     std::atomic<unsigned long long> revision_{0};
     std::atomic<unsigned long long> wantedDocument_{0};
     std::atomic<unsigned long long> searchRevision_{0};
+    std::atomic<unsigned long long> thumbnailRevision_{0};
     std::atomic<bool> cancelled_{false};
     int searchPage_ = -1, searchIndex_ = -1;
-    std::wstring lastQuery_;
+    std::wstring lastQuery_, countedQuery_;
+    SearchOptions lastSearchOptions_, countedOptions_;
+    std::vector<int> countedPages_;
+    struct CountRequest {
+        std::wstring query; SearchOptions options;
+        unsigned long long document = 0, revision = 0;
+        int page = 0, selectedPage = 0, selectedIndex = 0, total = 0, ordinal = 0;
+        std::vector<int> counts;
+    };
+    void QueueCountPage(std::shared_ptr<CountRequest> scan) {
+        Queue([this, scan] {
+            auto cancelled = [&] { return cancelled_ || !pdf_ || scan->document != wantedDocument_ || scan->revision != searchRevision_; };
+            if (cancelled()) return;
+            auto page = LoadPage(scan->page);
+            auto text = page ? FPDFText_LoadPage(page) : nullptr;
+            int count = 0;
+            VisitPdfMatches(text, scan->query, scan->options, [&](PdfTextMatch match) {
+                if (count < 2000000000) ++count;
+                if (scan->page < scan->selectedPage || (scan->page == scan->selectedPage && match.first <= scan->selectedIndex))
+                    if (scan->ordinal < 2000000000) ++scan->ordinal;
+                return true;
+            }, cancelled);
+            if (text) FPDFText_ClosePage(text);
+            if (page) FPDF_ClosePage(page);
+            if (cancelled()) return;
+            scan->counts[scan->page] = count;
+            scan->total = static_cast<int>(std::min(2000000000LL, static_cast<long long>(scan->total) + count));
+            bool done = ++scan->page == static_cast<int>(scan->counts.size());
+            if (done) { countedQuery_ = scan->query; countedOptions_ = scan->options; countedPages_ = scan->counts; }
+            if (done || scan->page % 8 == 0) {
+                auto result = std::make_unique<Result>(); result->kind = Result::SearchCount;
+                result->text = scan->query; result->revision = scan->revision;
+                result->match = scan->total; result->ordinal = scan->ordinal; result->complete = done;
+                Send(std::move(result));
+            }
+            // One page per job lets rendering and interactions run between pages.
+            if (!done) QueueCountPage(scan);
+        });
+    }
+    static std::vector<TextBox> MatchBoxes(FPDF_PAGE page, FPDF_TEXTPAGE text, PdfTextMatch match) {
+        std::vector<TextBox> boxes;
+        int count = FPDFText_CountRects(text, match.first, match.count);
+        for (int i = 0; i < count && i < 4096; ++i) {
+            double left, right, top, bottom;
+            if (FPDFText_GetRect(text, i, &left, &top, &right, &bottom)) boxes.push_back(PageBox(page, left, right, bottom, top));
+        }
+        return boxes;
+    }
     std::thread thread_;
 
     void Send(std::unique_ptr<Result> result) {
@@ -88,12 +138,13 @@ public:
     void Load(std::wstring path, std::wstring password, unsigned long long document, bool suppliedPassword = false) {
         wantedDocument_ = document;
         ++searchRevision_;
+        ++thumbnailRevision_;
         ++revision_;
         Queue([this, path, password = std::move(password), document, suppliedPassword]() mutable {
             EraseSecretOnExit<wchar_t> wipePassword{password};
             if (cancelled_ || document != wantedDocument_) return;
             if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
-            document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear();
+            document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear(); countedQuery_.clear(); countedPages_.clear();
             auto encodedPassword = Utf8(password); EraseSecretOnExit<char> wipeEncoded{encodedPassword};
             pdf_ = FPDF_LoadDocument(Utf8(path).c_str(), encodedPassword.c_str());
             auto result = std::make_unique<Result>();
@@ -111,20 +162,20 @@ public:
         });
     }
     void Close(unsigned long long document) {
-        wantedDocument_ = document; ++revision_; ++searchRevision_;
+        wantedDocument_ = document; ++revision_; ++searchRevision_; ++thumbnailRevision_;
         Queue([this, document] {
             if (cancelled_ || document != wantedDocument_) return;
             if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
-            document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear();
+            document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear(); countedQuery_.clear(); countedPages_.clear();
             auto result = std::make_unique<Result>(); result->kind = Result::Closed;
             Send(std::move(result));
         });
     }
     void SetRotation(int rotation, unsigned long long document) {
-        ++revision_; ++searchRevision_;
+        ++revision_; ++searchRevision_; ++thumbnailRevision_;
         Queue([this, rotation, document] {
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
-            rotation_ = rotation; searchPage_ = searchIndex_ = -1; lastQuery_.clear();
+            rotation_ = rotation; searchPage_ = searchIndex_ = -1; lastQuery_.clear(); countedQuery_.clear(); countedPages_.clear();
         });
     }
     void LoadOutline(unsigned long long document) {
@@ -222,42 +273,128 @@ public:
         });
         return revision;
     }
-    void CancelSearch() { ++searchRevision_; }
-    void Search(std::wstring query, int page, unsigned long long document, bool backwards = false) {
-        auto searchRevision = ++searchRevision_;
-        Queue([this, query, page, document, backwards, searchRevision] {
-            if (cancelled_ || !pdf_ || document != document_ || query.empty()) return;
-            auto result = std::make_unique<Result>(); result->kind = Result::Search;
-            result->text = query;
-            int count = FPDF_GetPageCount(pdf_);
-            int first = query == lastQuery_ && searchPage_ == page ? searchIndex_ + (backwards ? -1 : 1) : (backwards ? -1 : 0);
-            bool beforeStart = backwards && query == lastQuery_ && searchPage_ == page && searchIndex_ == 0;
-            for (int step = 0; step <= count && !cancelled_ && document == wantedDocument_ && searchRevision == searchRevision_; ++step) {
-                if (step == 0 && beforeStart) continue;
-                int index = (page + (backwards ? -step : step) + count) % count;
-                FPDF_PAGE pdfPage = LoadPage(index);
-                if (!pdfPage) continue;
-                FPDF_TEXTPAGE text = FPDFText_LoadPage(pdfPage);
-                auto find = text ? FPDFText_FindStart(text, reinterpret_cast<FPDF_WIDESTRING>(query.c_str()), 0, step == 0 ? first : (backwards ? -1 : 0)) : nullptr;
-                bool found = find && (backwards ? FPDFText_FindPrev(find) : FPDFText_FindNext(find));
-                int match = found ? FPDFText_GetSchResultIndex(find) : -1;
-                if (found) {
-                    result->pageWidth = FPDF_GetPageWidth(pdfPage); result->pageHeight = FPDF_GetPageHeight(pdfPage);
-                    int rectangles = FPDFText_CountRects(text, match, FPDFText_GetSchCount(find));
-                    for (int i = 0; i < rectangles; ++i) {
-                        double left, right, top, bottom;
-                        if (FPDFText_GetRect(text, i, &left, &top, &right, &bottom)) result->boxes.push_back(PageBox(pdfPage, left, right, bottom, top));
-                    }
-                }
-                if (find) FPDFText_FindClose(find);
-                if (text) FPDFText_ClosePage(text);
-                FPDF_ClosePage(pdfPage);
-                if (found) {
-                    result->page = index; result->match = match;
-                    searchPage_ = index; searchIndex_ = match; lastQuery_ = query; break;
-                }
+    void CancelThumbnails() { ++thumbnailRevision_; }
+    unsigned long long StartThumbnailBatch() { return ++thumbnailRevision_; }
+    void RenderThumbnail(int index, int maxWidth, int maxHeight, unsigned long long document, unsigned long long thumbRevision) {
+        Queue([this, index, maxWidth, maxHeight, document, thumbRevision] {
+            if (cancelled_ || !pdf_ || document != document_ || document != wantedDocument_ || thumbRevision != thumbnailRevision_) return;
+            FPDF_PAGE pdfPage = LoadPage(index);
+            if (!pdfPage) return;
+            double pageWidth = FPDF_GetPageWidth(pdfPage), pageHeight = FPDF_GetPageHeight(pdfPage);
+            if (!(pageWidth > 0 && pageHeight > 0 && std::isfinite(pageWidth) && std::isfinite(pageHeight))) {
+                FPDF_ClosePage(pdfPage); return;
             }
-            if (searchRevision == searchRevision_) Send(std::move(result));
+            double scale = std::min(std::max(1, maxWidth) / pageWidth, std::max(1, maxHeight) / pageHeight);
+            int width = std::max(1, std::min(maxWidth, static_cast<int>(std::round(pageWidth * scale))));
+            int height = std::max(1, std::min(maxHeight, static_cast<int>(std::round(pageHeight * scale))));
+            auto result = std::make_unique<Result>();
+            result->kind = Result::Thumbnail;
+            result->page = index;
+            result->revision = thumbRevision;
+            result->pageWidth = pageWidth; result->pageHeight = pageHeight;
+            result->width = width; result->height = height;
+            result->pixels.resize(static_cast<size_t>(width) * height * 4);
+            FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(width, height, FPDFBitmap_BGRA, result->pixels.data(), width * 4);
+            bool rendered = false;
+            if (bitmap) {
+                FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
+                struct PauseContext { PdfWorker* worker; unsigned long long revision; } context{this, thumbRevision};
+                IFSDK_PAUSE pause{}; pause.version = 1; pause.user = &context;
+                pause.NeedToPauseNow = [](IFSDK_PAUSE* value) -> FPDF_BOOL {
+                    auto state = static_cast<PauseContext*>(value->user);
+                    return state->worker->cancelled_ || state->revision != state->worker->thumbnailRevision_;
+                };
+                int state = FPDF_RenderPageBitmap_Start(bitmap, pdfPage, 0, 0, width, height, 0, FPDF_ANNOT, &pause);
+                while (state == FPDF_RENDER_TOBECONTINUED && !cancelled_ && thumbRevision == thumbnailRevision_)
+                    state = FPDF_RenderPage_Continue(pdfPage, &pause);
+                FPDF_RenderPage_Close(pdfPage);
+                FPDFBitmap_Destroy(bitmap);
+                rendered = (state == FPDF_RENDER_DONE);
+            }
+            FPDF_ClosePage(pdfPage);
+            if (rendered && !cancelled_ && document == wantedDocument_ && thumbRevision == thumbnailRevision_)
+                Send(std::move(result));
+        });
+    }
+    void CancelSearch() { ++searchRevision_; }
+    unsigned long long Search(std::wstring query, int page, unsigned long long document, bool backwards = false, SearchOptions options = {}) {
+        auto searchRevision = ++searchRevision_;
+        Queue([this, query, page, document, backwards, searchRevision, options] {
+            auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || searchRevision != searchRevision_; };
+            if (cancelled() || document != document_ || query.empty()) return;
+            auto result = std::make_unique<Result>(); result->kind = Result::Search;
+            result->text = query; result->revision = searchRevision;
+            int count = FPDF_GetPageCount(pdf_);
+            bool continuing = query == lastQuery_ && options == lastSearchOptions_ && searchPage_ == page;
+            int limit = continuing ? searchIndex_ : (backwards ? 2000000000 : -1);
+            for (int step = 0; step <= count && !cancelled(); ++step) {
+                int index = (page + (backwards ? -step : step) + count) % count;
+                auto loaded = LoadPage(index);
+                auto text = loaded ? FPDFText_LoadPage(loaded) : nullptr;
+                PdfTextMatch chosen{-1, 0};
+                VisitPdfMatches(text, query, options, [&](PdfTextMatch match) {
+                    bool eligible = step > 0 || (backwards ? match.first < limit : match.first > limit);
+                    if (eligible) chosen = match;
+                    return backwards || !eligible;
+                }, cancelled);
+                if (chosen.first >= 0 && !cancelled()) {
+                    result->page = index; result->match = chosen.first;
+                    result->pageWidth = FPDF_GetPageWidth(loaded); result->pageHeight = FPDF_GetPageHeight(loaded);
+                    result->boxes = MatchBoxes(loaded, text, chosen);
+                    searchPage_ = index; searchIndex_ = chosen.first; lastQuery_ = query; lastSearchOptions_ = options;
+                }
+                if (text) FPDFText_ClosePage(text);
+                if (loaded) FPDF_ClosePage(loaded);
+                if (chosen.first >= 0) break;
+            }
+            if (!cancelled()) Send(std::move(result));
+        });
+        return searchRevision;
+    }
+    void CountMatches(std::wstring query, SearchOptions options, unsigned long long document,
+        unsigned long long revision, int selectedPage, int selectedIndex) {
+        Queue([this, query, options, document, revision, selectedPage, selectedIndex] {
+            auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || revision != searchRevision_; };
+            if (cancelled()) return;
+            if (query == countedQuery_ && options == countedOptions_ && !countedPages_.empty()) {
+                int total = 0, ordinal = 0;
+                for (int i = 0; i < static_cast<int>(countedPages_.size()); ++i) {
+                    total = static_cast<int>(std::min(2000000000LL, static_cast<long long>(total) + countedPages_[i]));
+                    if (i < selectedPage) ordinal = total;
+                }
+                auto loaded = LoadPage(selectedPage); auto text = loaded ? FPDFText_LoadPage(loaded) : nullptr;
+                VisitPdfMatches(text, query, options, [&](PdfTextMatch match) {
+                    if (match.first > selectedIndex) return false;
+                    if (ordinal < 2000000000) ++ordinal; return true;
+                }, cancelled);
+                if (text) FPDFText_ClosePage(text); if (loaded) FPDF_ClosePage(loaded);
+                auto result = std::make_unique<Result>(); result->kind = Result::SearchCount;
+                result->text = query; result->revision = revision; result->match = total;
+                result->ordinal = ordinal; result->complete = true;
+                if (!cancelled()) Send(std::move(result));
+                return;
+            }
+            auto scan = std::make_shared<CountRequest>(); scan->query = query; scan->options = options;
+            scan->document = document; scan->revision = revision;
+            scan->selectedPage = selectedPage; scan->selectedIndex = selectedIndex;
+            scan->counts.resize(FPDF_GetPageCount(pdf_));
+            if (!scan->counts.empty()) QueueCountPage(scan);
+        });
+    }
+    void PageMatches(int index, std::wstring query, SearchOptions options, unsigned long long document, unsigned long long revision) {
+        Queue([this, index, query, options, document, revision] {
+            auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || revision != searchRevision_; };
+            if (cancelled()) return;
+            auto result = std::make_unique<Result>(); result->kind = Result::SearchHighlights;
+            result->page = index; result->text = query; result->revision = revision;
+            auto page = LoadPage(index); auto text = page ? FPDFText_LoadPage(page) : nullptr;
+            VisitPdfMatches(text, query, options, [&](PdfTextMatch match) {
+                auto boxes = MatchBoxes(page, text, match);
+                for (const auto& box : boxes) if (result->boxes.size() < 2000) result->boxes.push_back(box);
+                return result->boxes.size() < 2000;
+            }, cancelled);
+            if (text) FPDFText_ClosePage(text); if (page) FPDF_ClosePage(page);
+            if (!cancelled()) Send(std::move(result));
         });
     }
     void TextGeometry(int page, unsigned long long document) {

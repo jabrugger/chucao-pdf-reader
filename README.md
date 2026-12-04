@@ -48,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test-package.ps1
 ```
 
-El primero compila y genera `dist/Chucao-0.2.24-win-x64.zip` con el ejecutable,
+El primero compila y genera `dist/Chucao-0.2.25-win-x64.zip` con el ejecutable,
 `pdfium.dll`, el LEEME, la licencia MIT y los avisos de PDFium y sus
 dependencias. El segundo descomprime el paquete, comprueba los archivos
 obligatorios y ejecuta el lector empaquetado contra un PDF sintético.
@@ -91,7 +91,7 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 
 - Recientes: en la pantalla de bienvenida aparece una lista con hasta diez PDF
   abiertos antes; clic o Enter abre el elegido. Se leen bajo demanda, sin recorrer
-  carpetas. **Olvidar recientes y posiciones** está en Opciones y no modifica los
+  carpetas. **Borrar historial** está junto al título **Recientes** en Inicio y no modifica los
   PDF. Ver [alcance y pruebas](docs/recent-files.md).
 
 - Página anterior/siguiente: botones y flechas izquierda/derecha. El indicador
@@ -100,6 +100,9 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 
 - Girar: botón de flecha circular o Ctrl+R, en pasos de 90° hacia la derecha.
   La orientación se recuerda por PDF y no modifica el archivo original.
+
+- Pantalla completa: F11 oculta las barras y el panel lateral para leer sin
+  distracciones; F11 o Escape restauran la ventana anterior.
 
 - Lectura continua: rueda, barra de desplazamiento, Page Up/Page Down y flechas arriba/abajo.
 
@@ -114,15 +117,19 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 - Desplazamiento horizontal: barra inferior, Shift+rueda o rueda horizontal.
   La búsqueda lleva también a las coincidencias fuera del ancho visible.
 
-- Índice integrado a la izquierda: se muestra al abrir si el PDF tiene marcadores
-  (configurable en Opciones). El botón del índice o Ctrl+B lo pliega/despliega. Acercar el puntero al borde
+- Panel lateral (índice y miniaturas): se muestra al abrir si el PDF tiene marcadores
+  (configurable en Opciones). El botón del panel o Ctrl+B lo pliega/despliega. Acercar el puntero al borde
   izquierdo permite verlo temporalmente; la chincheta permite fijarlo abierto.
-  El cuadro superior filtra por título sin distinguir mayúsculas ni acentos; Enter
+  En **Índice**, el cuadro superior filtra por título sin distinguir mayúsculas ni acentos; Enter
   va a la primera coincidencia y Escape limpia el filtro. Un clic o Enter lleva al
   destino; las flechas expanden los capítulos. Alt+Izquierda vuelve al punto anterior.
+  En **Miniaturas**, las vistas previas se generan bajo demanda solo al abrir esa pestaña,
+  priorizando las páginas visibles y con caché acotada en memoria.
 
 - Buscar: Ctrl+F o el icono de lupa muestra la barra inferior. Busca al escribir;
-  Enter/F3 avanza y Mayús+Enter/Mayús+F3 retrocede. Escape o × oculta la barra,
+  Enter/F3 avanza y Mayús+Enter/Mayús+F3 retrocede. Muestra la cantidad de coincidencias
+  y un menú de opciones para distinguir mayúsculas y minúsculas, buscar palabras completas,
+  ignorar acentos y resaltar todas las coincidencias visibles. Escape o × oculta la barra,
   conserva la consulta y devuelve el espacio al documento.
   La coincidencia aparece resaltada y la vista se desplaza hasta ella.
 

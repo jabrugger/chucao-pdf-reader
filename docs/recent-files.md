@@ -6,8 +6,7 @@ lista se lee solo al mostrar la bienvenida: no se recorren carpetas ni se consul
 la existencia de los archivos. El arranque vacío sigue sin cargar PDFium.
 
 El botón de carpeta y Ctrl+O abren directamente el selector de archivos, sin menú
-intermedio. La lista de recientes se vacía desde **Opciones → Olvidar recientes y
-posiciones guardadas**, que pide confirmación y también elimina las posiciones
+intermedio. La lista de recientes se vacía desde **Borrar historial**, a la derecha del título **Recientes** en Inicio, que pide confirmación y también elimina las posiciones
 guardadas del perfil.
 
 La lista reutiliza el perfil de [estado de lectura](reading-state.md), que conserva

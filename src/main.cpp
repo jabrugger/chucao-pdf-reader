@@ -14,6 +14,7 @@
 #include <fpdf_progressive.h>
 #include "document-layout.h"
 #include "text-geometry.h"
+#include "pdf-search.h"
 #include "document-outline.h"
 #include "document-links.h"
 #include "resource.h"
@@ -121,6 +122,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.lpszClassName = L"ChucaoPassword"; wc.lpfnWndProc = PasswordProc;
     wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1); RegisterClassW(&wc);
     wc.lpszClassName = L"ChucaoOutline"; wc.lpfnWndProc = OutlineProc;
+    wc.hbrBackground = nullptr; RegisterClassW(&wc);
+    wc.lpszClassName = L"ChucaoThumbnails"; wc.lpfnWndProc = ThumbnailProc;
     wc.hbrBackground = nullptr; RegisterClassW(&wc);
     Reader app;
     app.started = started;
@@ -244,30 +247,51 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (argv) LocalFree(argv);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (msg.message == WM_KEYDOWN && GetFocus() == app.pageEdit) {
-            if (msg.wParam == VK_RETURN) { app.CommitPageEdit(); continue; }
-            if (msg.wParam == VK_ESCAPE) { app.CancelPageEdit(); continue; }
+        if (msg.message == WM_KEYDOWN) {
+            HWND focused = GetFocus();
+            bool edit = focused == app.query || focused == app.pageEdit || focused == app.outlineFilter;
+            bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
+            bool alt = GetKeyState(VK_MENU) < 0 && GetKeyState(VK_CONTROL) >= 0;
+            if (focused == app.pageEdit) {
+                if (msg.wParam == VK_RETURN) { app.CommitPageEdit(); continue; }
+                if (msg.wParam == VK_ESCAPE) { app.CancelPageEdit(); continue; }
+            }
+            if (msg.wParam == VK_F1) { app.Command(About); continue; }
+            if (msg.wParam == VK_F6) { app.CycleFocus(); continue; }
+            if (msg.wParam == VK_F11) { app.Command(FullscreenCmd); continue; }
+            if (ctrl) {
+                int globalCmd = 0;
+                if (msg.wParam == 'O') globalCmd = Open;
+                else if (msg.wParam == 'B') globalCmd = Outline;
+                else if (msg.wParam == 'F') globalCmd = Find;
+                else if (msg.wParam == 'P') globalCmd = Print;
+                else if (msg.wParam == 'D') { app.ToggleTheme(); continue; }
+                else if (msg.wParam == '0') globalCmd = Fit;
+                else if (msg.wParam == '1') globalCmd = FitPageCmd;
+                else if (msg.wParam == '2') globalCmd = FitHeightCmd;
+                else if (msg.wParam == 'R') globalCmd = RotateCmd;
+                else if (msg.wParam == VK_TAB) globalCmd = GetKeyState(VK_SHIFT) < 0 ? PrevTabCmd : NextTabCmd;
+                else if (msg.wParam == VK_F4 || (!edit && msg.wParam == 'W')) globalCmd = CloseTabCmd;
+                else if (!edit && msg.wParam == 'T') globalCmd = NewTabCmd;
+                if (globalCmd) { app.Command(globalCmd); continue; }
+            }
+            if (msg.wParam == VK_F3) { app.Command(GetKeyState(VK_SHIFT) < 0 ? FindPrevious : FindNext); continue; }
+            if (!edit && alt && msg.wParam == VK_HOME) { app.ShowHome(); continue; }
+            if (!edit && alt && msg.wParam == VK_LEFT) { app.BackFromLink(); continue; }
+            if (msg.wParam == VK_ESCAPE && app.searchVisible && focused != app.outlineFilter) { app.HideSearch(); continue; }
+            if (msg.wParam == VK_RETURN && focused == app.homeList) {
+                int selected = static_cast<int>(SendMessageW(app.homeList, LB_GETCURSEL, 0, 0));
+                if (selected >= 0) app.Command(RecentBase + selected); continue;
+            }
         }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE && app.searchVisible) { app.HideSearch(); continue; }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && GetFocus() == app.homeList) {
-            int selected = static_cast<int>(SendMessageW(app.homeList, LB_GETCURSEL, 0, 0));
-            if (selected >= 0) app.Command(RecentBase + selected); continue;
-        }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_F1) { app.Command(About); continue; }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_F6) { app.CycleFocus(); continue; }
         if (app.outlineWindow && (msg.hwnd == app.outlineWindow || IsChild(app.outlineWindow, msg.hwnd))) {
             if (msg.message == WM_KEYDOWN && GetFocus() == app.outlineFilter) {
                 if (msg.wParam == VK_ESCAPE && app.ClearOutlineFilterText()) continue;
                 if (msg.wParam == VK_RETURN) { app.NavigateFirstOutlineMatch(); continue; }
                 if (msg.wParam == VK_DOWN) { app.FocusOutlineTree(); continue; }
             }
-            if (msg.message == WM_KEYDOWN && msg.wParam == 'F' && GetKeyState(VK_CONTROL) < 0) { app.ShowSearch(); continue; }
-            if (msg.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0 &&
-                (msg.wParam == VK_F4 || (msg.wParam == 'W' && GetFocus() != app.outlineFilter))) {
-                app.Command(CloseTabCmd); continue;
-            }
             if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && GetFocus() == app.outlineTree) { app.NavigateOutline(); continue; }
-            if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || (msg.wParam == 'B' && GetKeyState(VK_CONTROL) < 0))) {
+            if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
                 SendMessageW(app.outlineWindow, WM_CLOSE, 0, 0); continue;
             }
             if (!IsDialogMessageW(app.outlineWindow, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
@@ -275,14 +299,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         if (msg.message == WM_KEYDOWN) {
             SendMessageW(window, WM_CHANGEUISTATE, MAKEWPARAM(UIS_CLEAR, UISF_HIDEFOCUS), 0);
-            bool ctrl = GetKeyState(VK_CONTROL) < 0, edit = GetFocus() == app.query || GetFocus() == app.pageEdit;
+            if (msg.wParam == VK_ESCAPE && app.fullscreen && !app.searchVisible && !app.pageEditActive) {
+                app.ToggleFullscreen(); continue;
+            }
+            bool ctrl = GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0;
+            bool edit = GetFocus() == app.query || GetFocus() == app.pageEdit;
             HWND focused = GetFocus();
             if (!edit && focused == window &&
                 (msg.wParam == VK_APPS || (msg.wParam == VK_F10 && GetKeyState(VK_SHIFT) < 0))) {
                 app.ShowTextMenuAtSelection(); continue;
-            }
-            if (!edit && GetKeyState(VK_MENU) < 0 && msg.wParam == VK_HOME) {
-                app.ShowHome(); continue;
             }
             if (!edit && focused == window && msg.wParam == VK_SPACE) {
                 app.pendingReadingState.reset(); ++app.linkEpoch;
@@ -294,7 +319,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                 (msg.wParam == VK_ADD || msg.wParam == VK_OEM_PLUS || msg.wParam == '=')) { app.Command(Larger); continue; }
             if (!edit && (focused == window || focused == app.outlineTree) &&
                 (msg.wParam == VK_SUBTRACT || msg.wParam == VK_OEM_MINUS || msg.wParam == '-')) { app.Command(Smaller); continue; }
-            if (!edit && GetKeyState(VK_MENU) < 0 && msg.wParam == VK_LEFT) { app.BackFromLink(); continue; }
             if (!edit && focused != app.homeList && (msg.wParam == VK_NEXT || msg.wParam == VK_PRIOR || msg.wParam == VK_DOWN || msg.wParam == VK_UP || msg.wParam == VK_HOME || msg.wParam == VK_END)) {
                 app.pendingReadingState.reset();
                 ++app.linkEpoch;
@@ -306,20 +330,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             }
             int command = 0;
             if (!edit && msg.wParam == VK_ESCAPE) { app.EndSelection(); app.ClearSelection(); SetFocus(window); continue; }
-            if (ctrl && msg.wParam == 'O') command = Open;
-            else if (ctrl && msg.wParam == 'B') command = Outline;
-            else if (ctrl && msg.wParam == 'F') command = Find;
-            else if (ctrl && msg.wParam == 'P') command = Print;
-            else if (ctrl && !edit && msg.wParam == 'C') command = Copy;
-            else if (ctrl && msg.wParam == 'D') { app.ToggleTheme(); continue; }
-            else if (ctrl && msg.wParam == '0') command = Fit;
-            else if (ctrl && msg.wParam == '1') command = FitPageCmd;
-            else if (ctrl && msg.wParam == '2') command = FitHeightCmd;
-            else if (ctrl && msg.wParam == 'R') command = RotateCmd;
-            else if (ctrl && msg.wParam == VK_TAB) command = GetKeyState(VK_SHIFT) < 0 ? PrevTabCmd : NextTabCmd;
-            else if (ctrl && GetKeyState(VK_MENU) >= 0 && (msg.wParam == VK_F4 || (!edit && msg.wParam == 'W'))) command = CloseTabCmd;
-            else if (ctrl && !edit && msg.wParam == 'T') command = NewTabCmd;
-            else if (msg.wParam == VK_F3 || (edit && msg.wParam == VK_RETURN)) command = GetKeyState(VK_SHIFT) < 0 ? FindPrevious : FindNext;
+            if (ctrl && !edit && msg.wParam == 'C') command = Copy;
+            else if (edit && msg.wParam == VK_RETURN) command = GetKeyState(VK_SHIFT) < 0 ? FindPrevious : FindNext;
             else if (!edit && msg.wParam == VK_RIGHT) command = Next;
             else if (!edit && msg.wParam == VK_LEFT) command = Previous;
             if (command) { app.Command(command); continue; }

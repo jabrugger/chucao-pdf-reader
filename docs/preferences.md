@@ -20,9 +20,9 @@ Ctrl+D sigue alternando el tema directamente.
   abrir se consulta la última release en GitHub y, si hay una versión nueva, se
   avisa con un enlace a la página de descargas. Sin descarga automática ni
   telemetría. Ver [updater.md](updater.md).
-- **Olvidar recientes y posiciones guardadas**: además del historial, vacía la
-  sesión guardada. Si la opción de reabrir sigue activa, al cerrar se vuelve a
-  guardar lo que haya abierto en ese momento.
+La acción **Borrar historial** está en Inicio, junto a **Recientes**. Además del
+historial, vacía las posiciones y la sesión guardada. Si la opción de reabrir sigue
+activa, al cerrar se vuelve a guardar lo que haya abierto en ese momento.
 
 ## Tamaño y posición de la ventana
 

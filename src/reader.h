@@ -3,6 +3,7 @@
 // Internal fragment of main.cpp: include it only from there, after the Windows/PDFium headers.
 namespace {
 LRESULT CALLBACK OutlineProc(HWND, UINT, WPARAM, LPARAM);
+LRESULT CALLBACK ThumbnailProc(HWND, UINT, WPARAM, LPARAM);
 LRESULT CALLBACK OutlineTreeProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 LRESULT CALLBACK IconButtonProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
 LRESULT CALLBACK HomeListProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
@@ -11,8 +12,19 @@ INT_PTR CALLBACK SettingsProc(HWND, UINT, WPARAM, LPARAM);
 
 class Reader {
 public:
-    HWND window = nullptr, query = nullptr, outlineWindow = nullptr, outlineTree = nullptr, outlineLabel = nullptr;
+    HWND window = nullptr, query = nullptr, outlineWindow = nullptr, outlineTree = nullptr, outlineLabel = nullptr, thumbnailView = nullptr;
     HWND tooltip = nullptr, findLabel = nullptr, findFeedback = nullptr, pageEdit = nullptr;
+    enum class SidePanelMode { Outline, Thumbnails };
+    SidePanelMode sidePanelMode = SidePanelMode::Outline;
+    struct ThumbEntry { std::unique_ptr<Result> image; unsigned long long used = 0; };
+    std::map<int, ThumbEntry> thumbCache;
+    std::set<int> pendingThumbs;
+    size_t thumbCacheBytes = 0;
+    unsigned long long thumbClock = 0, thumbRevision = 0;
+    bool thumbBatchActive = false;
+    static constexpr size_t MaxThumbBytes = 12 * 1024 * 1024;
+    static constexpr size_t MaxThumbCount = 48;
+    int thumbScroll = 0, thumbHover = -1, thumbFocus = -1;
     bool searchVisible = false, outlinePinned = false, outlinePeek = false, outlineAutoShow = true, arranging = false;
     bool interfaceTest = false;
     int interfaceStep = 0;
@@ -20,9 +32,13 @@ public:
     int previousContentWidth = 0;
     int dpi = 96;
     int D(int value) const { return MulDiv(value, dpi, 96); }
-    int BarPixels() const { return D(52); }
+    bool fullscreen = false, fullscreenOutline = false;
+    LONG_PTR windowedStyle = 0;
+    WINDOWPLACEMENT windowedPlacement{sizeof(WINDOWPLACEMENT)};
+    int FooterPixels() const { return fullscreen ? 0 : D(26); }
+    int BarPixels() const { return fullscreen ? 0 : D(52); }
     int PageGap() const { return D(DocumentLayout::Gap); }
-    int TabBarHeight() const { return tabs.empty() ? 0 : D(34); }
+    int TabBarHeight() const { return fullscreen || tabs.empty() ? 0 : D(34); }
     int ContentTop() const { return BarPixels() + TabBarHeight(); }
     std::wstring TabKey(const std::wstring& file) const { return ReadingStateStore::NormalizePath(file); }
     bool SameTab(const std::wstring& a, const std::wstring& b) const {
@@ -154,6 +170,13 @@ public:
     struct PendingMultiClick { bool active = false; int page = 0; double x = 0, y = 0; int level = 1; } pendingMultiClick;
     int searchPage = -1;
     int searchMatch = -1;
+    SearchOptions searchOptions;
+    unsigned long long searchRevision = 0;
+    std::wstring activeSearchQuery;
+    int searchTotal = -1, searchOrdinal = 0;
+    bool searchCountComplete = false;
+    std::map<int, std::vector<TextBox>> searchHighlights;
+    std::set<int> pendingSearchHighlights;
     int testWordStart[2]{0, 0};
     std::vector<TextBox> searchBoxes;
     std::wstring path, status = L"Abrí un PDF para empezar · Ctrl+O";
@@ -174,8 +197,8 @@ public:
     size_t navigationHits = 0;
     std::chrono::steady_clock::time_point started;
     double shellMs = 0, openedMs = 0;
-    int OutlineWidth() const { RECT rc{}; GetClientRect(window, &rc); return std::min(D(280), std::max(D(220), static_cast<int>(rc.right / 4))); }
-    int ViewLeft() const { return outlinePinned ? OutlineWidth() : outlineLoaded && !outline.entries.empty() ? D(18) : 0; }
+    int OutlineWidth() const { RECT rc{}; GetClientRect(window, &rc); return std::min(D(280), std::max(D(240), static_cast<int>(rc.right / 4))); }
+    int ViewLeft() const { return outlinePinned ? OutlineWidth() : !fullscreen && outlineLoaded && !outline.entries.empty() ? D(18) : 0; }
     HWND IconButton(HWND parent, int id, const wchar_t* title) {
         HWND button = CreateWindowW(L"BUTTON", title, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | BS_FLAT,
             0, 0, D(36), D(36), parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
@@ -189,6 +212,50 @@ public:
         return button;
     }
     void PaintButton(const DRAWITEMSTRUCT& item) {
+        if (item.CtlID == NavigationModeCmd || item.CtlID == ThumbnailsCmd) {
+            HDC dc = item.hDC; RECT bounds = item.rcItem;
+            int saved = SaveDC(dc);
+            SetDCBrushColor(dc, UiTheme().bar);
+            FillRect(dc, &bounds, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            bool activeTabMode = (item.CtlID == NavigationModeCmd && sidePanelMode == SidePanelMode::Outline) ||
+                (item.CtlID == ThumbnailsCmd && sidePanelMode == SidePanelMode::Thumbnails);
+            bool hovered = GetPropW(item.hwndItem, L"ChucaoHover") != nullptr;
+            if (hovered && !activeTabMode) {
+                RECT pill{bounds.left + D(2), bounds.top + D(2), bounds.right - D(2), bounds.bottom - D(2)};
+                UiRoundRect(dc, pill, UiTheme().hover, UiTheme().hover, D(6));
+            }
+            SelectObject(dc, activeTabMode ? strongFont : font);
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, activeTabMode ? UiTheme().ink : (hovered ? UiTheme().ink : UiTheme().muted));
+            const wchar_t* label = item.CtlID == NavigationModeCmd ? L"Índice" : L"Miniaturas";
+            DrawTextW(dc, label, -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (activeTabMode) {
+                RECT underline{bounds.left + D(6), bounds.bottom - D(3), bounds.right - D(6), bounds.bottom - D(1)};
+                SetDCBrushColor(dc, UiTheme().accent);
+                FillRect(dc, &underline, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            }
+            if ((item.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) DrawFocusRect(dc, &bounds);
+            RestoreDC(dc, saved); return;
+        }
+        if (item.CtlID == ForgetHistory) {
+            HDC dc = item.hDC; RECT bounds = item.rcItem;
+            int saved = SaveDC(dc);
+            SetDCBrushColor(dc, UiTheme().bar);
+            FillRect(dc, &bounds, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            SelectObject(dc, font); SetBkMode(dc, TRANSPARENT);
+            bool hovered = GetPropW(item.hwndItem, L"ChucaoHover") != nullptr;
+            SetTextColor(dc, hovered ? UiTheme().ink : UiTheme().muted);
+            DrawTextW(dc, L"Borrar historial", -1, &bounds, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (hovered) {
+                SIZE text{}; GetTextExtentPoint32W(dc, L"Borrar historial", lstrlenW(L"Borrar historial"), &text);
+                int y = bounds.top + (bounds.bottom - bounds.top + text.cy) / 2;
+                RECT underline{bounds.right - text.cx, y, bounds.right, y + 1};
+                SetDCBrushColor(dc, UiTheme().ink);
+                FillRect(dc, &underline, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            }
+            if ((item.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) DrawFocusRect(dc, &bounds);
+            RestoreDC(dc, saved); return;
+        }
         if (item.CtlID == HomeList) {
             auto paintItem = [&](HDC dc, RECT bounds) {
                 SetDCBrushColor(dc, UiTheme().bar); FillRect(dc, &bounds, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -238,6 +305,7 @@ public:
         case RotateCmd: icon = UiIcon::Rotate; break;
         case Outline: icon = UiIcon::Outline; active = outlinePinned; break;
         case Find: icon = UiIcon::Search; active = searchVisible; break;
+        case FindOptionsCmd: icon = UiIcon::Options; active = HasActiveSearchOptions(); break;
         case Print: icon = UiIcon::Printer; break;
         case FindClose: icon = UiIcon::Close; break;
         case OutlineFilterClear: icon = UiIcon::Close; break;
@@ -291,29 +359,33 @@ public:
         for (const auto& item : toolbar) {
             HWND control = GetDlgItem(window, item.id);
             int x = D(item.x), width = D(item.width);
-            bool visible = x + width <= toolbarLimit;
+            bool visible = !fullscreen && x + width <= toolbarLimit;
             if (control) ShowWindow(control, visible ? SW_SHOWNA : SW_HIDE);
             if (visible) place(control, x, D(8), width, D(36));
         }
         place(GetDlgItem(window, About), aboutX, D(8), D(36), D(36));
+        ShowWindow(GetDlgItem(window, About), fullscreen ? SW_HIDE : SW_SHOWNA);
+        ShowWindow(pageEdit, fullscreen ? SW_HIDE : (pageEditActive ? SW_SHOWNA : SW_HIDE));
+        ShowWindow(statusBar, fullscreen ? SW_HIDE : SW_SHOWNA);
         RECT pageField = PageFieldRect();
         place(pageEdit, pageField.left, pageField.top, pageField.right - pageField.left, pageField.bottom - pageField.top);
-        int left = ViewLeft(), bottom = static_cast<int>(rc.bottom) - D(26);
+        int left = ViewLeft(), bottom = static_cast<int>(rc.bottom) - FooterPixels();
         int panelBottom = outlinePinned ? bottom : BarPixels() + ViewHeight();
         place(outlineWindow, 0, ContentTop(), OutlineWidth(), std::max(1, panelBottom - ContentTop()));
         HWND rail = GetDlgItem(window, OutlineRail);
         place(rail, 0, ContentTop(), D(18), ViewHeight());
-        int y = bottom - D(44), width = std::max(D(120), std::min(D(320), static_cast<int>(rc.right) - left - D(320)));
+        int y = bottom - D(44), width = std::max(D(120), std::min(D(320), static_cast<int>(rc.right) - left - D(360)));
         place(query, left + D(50), y + D(12), width, D(22));
         int x = left + D(78) + width;
-        for (int id : {FindPrevious, FindNext, FindClose}) { place(GetDlgItem(window, id), x, y + D(4), D(36), D(36)); x += D(36); }
+        for (int id : {FindPrevious, FindNext, FindOptionsCmd, FindClose}) { place(GetDlgItem(window, id), x, y + D(4), D(36), D(36)); x += D(36); }
         place(findFeedback, x + D(8), y + D(13), std::max(1, static_cast<int>(rc.right) - x - D(16)), D(22));
         place(statusBar, D(16), bottom + D(2), std::max(1, static_cast<int>(rc.right) - D(32)), D(22));
         if (hdwp) EndDeferWindowPos(hdwp);
         ShowWindow(outlineWindow, (pages && (outlinePinned || outlinePeek)) ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(rail, !outlinePinned && outlineLoaded && !outline.entries.empty() && !outlinePeek ? SW_SHOWNA : SW_HIDE);
+        SyncSidePanelControls();
+        ShowWindow(rail, !fullscreen && !outlinePinned && outlineLoaded && !outline.entries.empty() && !outlinePeek ? SW_SHOWNA : SW_HIDE);
         if (outlinePeek) SetWindowPos(outlineWindow, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        for (HWND control : {query, findLabel, findFeedback, GetDlgItem(window, FindPrevious), GetDlgItem(window, FindNext), GetDlgItem(window, FindClose)})
+        for (HWND control : {query, findLabel, findFeedback, GetDlgItem(window, FindPrevious), GetDlgItem(window, FindNext), GetDlgItem(window, FindOptionsCmd), GetDlgItem(window, FindClose)})
             ShowWindow(control, searchVisible ? SW_SHOWNA : SW_HIDE);
         ShowWindow(findLabel, SW_HIDE);
         Reflow(true, previousContentWidth); previousContentWidth = ViewWidth();
@@ -331,15 +403,294 @@ public:
         if (!searchVisible) { searchVisible = true; ArrangeChrome(); Render(); }
         if (focus) { SetFocus(query); SendMessageW(query, EM_SETSEL, 0, -1); }
     }
+    bool HasActiveSearchOptions() const {
+        return searchOptions.matchCase || searchOptions.wholeWords || searchOptions.ignoreAccents || searchOptions.highlightAll;
+    }
+    void ClearSearchState(bool clearFeedback = true) {
+        searching = false; searchPage = -1; searchMatch = -1; searchBoxes.clear();
+        searchHighlights.clear(); pendingSearchHighlights.clear();
+        searchTotal = -1; searchOrdinal = 0; searchCountComplete = false;
+        activeSearchQuery.clear();
+        if (clearFeedback && findFeedback) SetWindowTextW(findFeedback, L"");
+    }
+    void UpdateSearchFeedback() {
+        if (!findFeedback) return;
+        if (searchTotal > 0) {
+            auto countText = std::to_wstring(searchOrdinal) + L" de " + std::to_wstring(searchTotal) + (searchCountComplete ? L"" : L"+");
+            SetWindowTextW(findFeedback, countText.c_str());
+            if (searchPage >= 0) {
+                status = L"Coincidencia " + countText + L" · Página " + std::to_wstring(searchPage + 1) + L". F3: siguiente.";
+                SyncStatus();
+            }
+        } else if (searchPage >= 0) {
+            auto feedback = L"Página " + std::to_wstring(searchPage + 1);
+            SetWindowTextW(findFeedback, feedback.c_str());
+        } else if (searchTotal == 0 && searchCountComplete) {
+            SetWindowTextW(findFeedback, L"Sin resultados");
+        }
+    }
+    void RequestSearchHighlights() {
+        if (!pages || !searchVisible || !searchOptions.highlightAll || !searchRevision || activeSearchQuery.empty() || !worker) return;
+        int first = layout.PageAt(scroll), last = layout.PageAt(scroll + ViewHeight());
+        for (int i = first; i <= last; ++i) {
+            if (searchHighlights.find(i) == searchHighlights.end() && pendingSearchHighlights.insert(i).second)
+                worker->PageMatches(i, activeSearchQuery, searchOptions, document, searchRevision);
+        }
+    }
+    void ShowSearchOptionsMenu() {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        AppendMenuW(menu, MF_STRING | (searchOptions.matchCase ? MF_CHECKED : 0), 1, L"Distinguir mayúsculas y minúsculas");
+        AppendMenuW(menu, MF_STRING | (searchOptions.wholeWords ? MF_CHECKED : 0), 2, L"Palabras completas");
+        AppendMenuW(menu, MF_STRING | (searchOptions.ignoreAccents ? MF_CHECKED : 0), 3, L"Ignorar acentos");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (searchOptions.highlightAll ? MF_CHECKED : 0), 4, L"Resaltar todas las coincidencias");
+        RECT buttonRect{};
+        HWND button = GetDlgItem(window, FindOptionsCmd);
+        if (button) GetWindowRect(button, &buttonRect);
+        int chosen = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            buttonRect.left, buttonRect.top, 0, window, nullptr);
+        DestroyMenu(menu);
+        if (!chosen) return;
+        bool queryOptionChanged = false;
+        if (chosen == 1) { searchOptions.matchCase = !searchOptions.matchCase; queryOptionChanged = true; }
+        else if (chosen == 2) { searchOptions.wholeWords = !searchOptions.wholeWords; queryOptionChanged = true; }
+        else if (chosen == 3) { searchOptions.ignoreAccents = !searchOptions.ignoreAccents; queryOptionChanged = true; }
+        else if (chosen == 4) { searchOptions.highlightAll = !searchOptions.highlightAll; }
+        if (button) InvalidateRect(button, nullptr, FALSE);
+        if (chosen == 4) {
+            if (searchOptions.highlightAll) RequestSearchHighlights();
+            else { searchHighlights.clear(); pendingSearchHighlights.clear(); }
+            Redraw();
+            return;
+        }
+        if (queryOptionChanged) {
+            bool hadQuery = query && GetWindowTextLengthW(query) > 0;
+            ClearSearchState(!hadQuery);
+            if (worker) worker->CancelSearch();
+            if (hadQuery && pages) Search(false);
+            else Redraw();
+        }
+    }
     void HideSearch() {
         if (!searchVisible) return;
-        searchVisible = false; searching = false; searchPage = -1; searchBoxes.clear();
+        searchVisible = false; ClearSearchState(true);
         KillTimer(window, 9);
         if (worker) worker->CancelSearch();
         SetFocus(window); PageStatus(); ArrangeChrome(); Render();
     }
+    int ThumbCellHeight() const { return D(176); }
+    int MaxThumbScroll() const {
+        if (!thumbnailView || pages <= 0) return 0;
+        RECT rc{}; GetClientRect(thumbnailView, &rc);
+        return std::max(0, pages * ThumbCellHeight() - static_cast<int>(rc.bottom));
+    }
+    int ThumbHitTest(int y) const {
+        if (pages <= 0) return -1;
+        int cell = ThumbCellHeight();
+        if (cell <= 0) return -1;
+        int index = (thumbScroll + y) / cell;
+        return index >= 0 && index < pages ? index : -1;
+    }
+    bool ThumbnailsVisible() const {
+        return pages > 0 && sidePanelMode == SidePanelMode::Thumbnails && (outlinePinned || outlinePeek) && thumbnailView != nullptr;
+    }
+    void ClearThumbnails(bool cancelWorker = true) {
+        thumbBatchActive = false;
+        if (cancelWorker && worker) worker->CancelThumbnails();
+        thumbCache.clear(); pendingThumbs.clear(); thumbCacheBytes = 0;
+        thumbScroll = 0; thumbHover = -1; thumbFocus = -1;
+        SyncThumbScrollBar();
+        if (thumbnailView) InvalidateRect(thumbnailView, nullptr, FALSE);
+    }
+    void SyncThumbScrollBar() {
+        if (!thumbnailView) return;
+        RECT rc{}; GetClientRect(thumbnailView, &rc);
+        int cell = ThumbCellHeight();
+        int total = std::max(0, pages * cell);
+        int maxScroll = std::max(0, total - static_cast<int>(rc.bottom));
+        thumbScroll = std::max(0, std::min(thumbScroll, maxScroll));
+        SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL};
+        info.nMin = 0;
+        info.nMax = std::max(0, total - 1);
+        info.nPage = std::max(1, static_cast<int>(rc.bottom));
+        info.nPos = thumbScroll;
+        SetScrollInfo(thumbnailView, SB_VERT, &info, TRUE);
+    }
+    void ScrollThumbnails(int next) {
+        int clamped = std::max(0, std::min(next, MaxThumbScroll()));
+        if (clamped == thumbScroll) return;
+        thumbScroll = clamped;
+        SyncThumbScrollBar();
+        RequestVisibleThumbnails();
+        if (thumbnailView) InvalidateRect(thumbnailView, nullptr, FALSE);
+    }
+    void EnsureThumbIndexVisible(int index) {
+        if (!thumbnailView || index < 0 || index >= pages) return;
+        RECT rc{}; GetClientRect(thumbnailView, &rc);
+        int cell = ThumbCellHeight();
+        int top = index * cell, bottom = top + cell;
+        if (top < thumbScroll) ScrollThumbnails(top);
+        else if (bottom > thumbScroll + rc.bottom) ScrollThumbnails(bottom - static_cast<int>(rc.bottom));
+    }
+    void TrimThumbCache(int firstVisible, int lastVisible) {
+        while (thumbCache.size() > MaxThumbCount || thumbCacheBytes > MaxThumbBytes) {
+            auto victim = thumbCache.end();
+            for (auto it = thumbCache.begin(); it != thumbCache.end(); ++it) {
+                if (it->first >= firstVisible && it->first <= lastVisible) continue;
+                if (victim == thumbCache.end() || it->second.used < victim->second.used) victim = it;
+            }
+            if (victim == thumbCache.end()) {
+                for (auto it = thumbCache.begin(); it != thumbCache.end(); ++it)
+                    if (victim == thumbCache.end() || it->second.used < victim->second.used) victim = it;
+            }
+            if (victim == thumbCache.end()) break;
+            if (victim->second.image) thumbCacheBytes -= victim->second.image->pixels.size();
+            thumbCache.erase(victim);
+        }
+    }
+    void RequestVisibleThumbnails() {
+        if (!ThumbnailsVisible() || !worker) return;
+        RECT rc{}; GetClientRect(thumbnailView, &rc);
+        if (rc.right <= 0 || rc.bottom <= 0) return;
+        if (!thumbBatchActive) { thumbRevision = worker->StartThumbnailBatch(); thumbBatchActive = true; }
+        int cell = ThumbCellHeight();
+        int first = std::max(0, thumbScroll / cell);
+        int last = std::min(pages - 1, (thumbScroll + static_cast<int>(rc.bottom)) / cell);
+        int maxW = std::max(D(64), static_cast<int>(rc.right) - D(36));
+        int maxH = D(132);
+        std::vector<int> order;
+        for (int i = first; i <= last; ++i) order.push_back(i);
+        for (int delta : {1, 2, -1, -2}) {
+            int p = (delta > 0 ? last : first) + delta;
+            if (p >= 0 && p < pages) order.push_back(p);
+        }
+        for (int i : order) {
+            auto found = thumbCache.find(i);
+            if (found != thumbCache.end()) {
+                found->second.used = ++thumbClock;
+                continue;
+            }
+            if (pendingThumbs.insert(i).second)
+                worker->RenderThumbnail(i, maxW, maxH, document, thumbRevision);
+        }
+    }
+    void PaintThumbnails(HDC target, RECT rc) {
+        int w = std::max<LONG>(1, rc.right), h = std::max<LONG>(1, rc.bottom);
+        HDC dc = CreateCompatibleDC(target);
+        HBITMAP bitmap = dc ? CreateCompatibleBitmap(target, w, h) : nullptr;
+        HGDIOBJ old = (dc && bitmap) ? SelectObject(dc, bitmap) : nullptr;
+        HDC paintDc = (dc && bitmap) ? dc : target;
+        SetDCBrushColor(paintDc, UiTheme().bar);
+        FillRect(paintDc, &rc, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        if (pages > 0) {
+            int cell = ThumbCellHeight();
+            int first = std::max(0, thumbScroll / cell);
+            int last = std::min(pages - 1, (thumbScroll + h) / cell);
+            int maxW = std::max(D(64), w - D(36));
+            int maxH = D(132);
+            bool focused = GetFocus() == thumbnailView && !(SendMessageW(window, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS);
+            SetStretchBltMode(paintDc, HALFTONE); SetBrushOrgEx(paintDc, 0, 0, nullptr);
+            for (int i = first; i <= last; ++i) {
+                int y0 = i * cell - thumbScroll;
+                RECT card{D(6), y0 + D(4), w - D(6), y0 + cell - D(6)};
+                bool current = (i == page);
+                bool hovered = (i == thumbHover);
+                if (current) UiRoundRect(paintDc, card, UiTheme().active, UiTheme().accent, D(8));
+                else if (hovered) UiRoundRect(paintDc, card, UiTheme().hover, UiTheme().hover, D(8));
+                int imgW = D(96), imgH = D(124);
+                auto found = thumbCache.find(i);
+                if (found != thumbCache.end() && found->second.image) {
+                    imgW = found->second.image->width;
+                    imgH = found->second.image->height;
+                    double fit = std::min(1.0, std::min(maxW / static_cast<double>(std::max(1, imgW)), maxH / static_cast<double>(std::max(1, imgH))));
+                    imgW = std::max(1, static_cast<int>(std::round(imgW * fit)));
+                    imgH = std::max(1, static_cast<int>(std::round(imgH * fit)));
+                } else {
+                    double pw = layout.Width(i), ph = layout.Height(i);
+                    if (pw > 0 && ph > 0) {
+                        double fit = std::min(maxW / pw, maxH / ph);
+                        imgW = std::max(D(24), static_cast<int>(std::round(pw * fit)));
+                        imgH = std::max(D(24), static_cast<int>(std::round(ph * fit)));
+                    }
+                }
+                int ix = (w - imgW) / 2;
+                int iy = card.top + D(8) + (maxH - imgH) / 2;
+                RECT shadow{ix + D(1), iy + D(2), ix + imgW + D(2), iy + imgH + D(2)};
+                SetDCBrushColor(paintDc, UiTheme().shadow);
+                FillRect(paintDc, &shadow, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+                RECT sheet{ix, iy, ix + imgW, iy + imgH};
+                SetDCBrushColor(paintDc, UiTheme().sheet);
+                FillRect(paintDc, &sheet, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+                if (found != thumbCache.end() && found->second.image) {
+                    const auto& img = found->second.image;
+                    BITMAPINFO info{}; info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    info.bmiHeader.biWidth = img->width; info.bmiHeader.biHeight = -img->height;
+                    info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
+                    StretchDIBits(paintDc, ix, iy, imgW, imgH, 0, 0, img->width, img->height,
+                        img->pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+                } else {
+                    SelectObject(paintDc, font); SetBkMode(paintDc, TRANSPARENT); SetTextColor(paintDc, UiTheme().muted);
+                    DrawTextW(paintDc, L"…", -1, &sheet, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
+                RECT labelRect{card.left + D(4), card.bottom - D(24), card.right - D(4), card.bottom - D(4)};
+                SelectObject(paintDc, current ? strongFont : font);
+                SetBkMode(paintDc, TRANSPARENT);
+                SetTextColor(paintDc, current ? UiTheme().accent : UiTheme().muted);
+                auto pageNum = std::to_wstring(i + 1);
+                DrawTextW(paintDc, pageNum.c_str(), -1, &labelRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if (focused && i == thumbFocus) {
+                    RECT focusRc{card.left + D(2), card.top + D(2), card.right - D(2), card.bottom - D(2)};
+                    DrawFocusRect(paintDc, &focusRc);
+                }
+            }
+        }
+        if (dc && bitmap) {
+            BitBlt(target, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+            SelectObject(dc, old); DeleteObject(bitmap); DeleteDC(dc);
+        } else {
+            if (bitmap) DeleteObject(bitmap);
+            if (dc) DeleteDC(dc);
+        }
+    }
+    void SyncSidePanelControls() {
+        if (!outlineWindow) return;
+        bool showOutline = sidePanelMode == SidePanelMode::Outline;
+        if (outlineFilter) ShowWindow(outlineFilter, showOutline ? SW_SHOWNA : SW_HIDE);
+        if (HWND clear = GetDlgItem(outlineWindow, OutlineFilterClear))
+            ShowWindow(clear, (showOutline && !outlineFilterQuery.empty()) ? SW_SHOWNA : SW_HIDE);
+        if (outlineTree) ShowWindow(outlineTree, showOutline ? SW_SHOWNA : SW_HIDE);
+        if (outlineLabel) ShowWindow(outlineLabel, showOutline ? SW_SHOWNA : SW_HIDE);
+        if (thumbnailView) ShowWindow(thumbnailView, showOutline ? SW_HIDE : SW_SHOWNA);
+        if (HWND tab = GetDlgItem(outlineWindow, NavigationModeCmd)) InvalidateRect(tab, nullptr, FALSE);
+        if (HWND tab = GetDlgItem(outlineWindow, ThumbnailsCmd)) InvalidateRect(tab, nullptr, FALSE);
+        if (ThumbnailsVisible()) {
+            SyncThumbScrollBar();
+            RequestVisibleThumbnails();
+            InvalidateRect(thumbnailView, nullptr, FALSE);
+        }
+    }
+    void SetSidePanelMode(SidePanelMode mode) {
+        if (sidePanelMode == mode) {
+            if (ThumbnailsVisible()) RequestVisibleThumbnails();
+            return;
+        }
+        sidePanelMode = mode;
+        if (mode == SidePanelMode::Outline) {
+            thumbBatchActive = false;
+            if (worker) worker->CancelThumbnails();
+            pendingThumbs.clear();
+            RequestOutline();
+        }
+        SyncSidePanelControls();
+        if (ThumbnailsVisible()) {
+            EnsureThumbIndexVisible(page);
+            RequestVisibleThumbnails();
+        }
+    }
     void SetOutlinePinned(bool value) {
         outlinePinned = value; outlinePeek = false; outlineAutoShow = false; KillTimer(window, 7);
+        if (!outlinePinned) { thumbBatchActive = false; if (worker) worker->CancelThumbnails(); pendingThumbs.clear(); }
         ArrangeChrome(); Render();
     }
     bool UsingHighContrast() const { return forceHighContrast || HighContrastActive(); }
@@ -360,6 +711,7 @@ public:
         if (window) SetWindowTheme(window, theme, nullptr);
         if (homeList) SetWindowTheme(homeList, theme, nullptr);
         if (outlineTree) SetWindowTheme(outlineTree, theme, nullptr);
+        if (thumbnailView) SetWindowTheme(thumbnailView, theme, nullptr);
         // SetWindowTheme can reset the DWM caption colors; apply them last.
         if (window) ApplyWindowTheme(window, UsingHighContrast() ? false : darkTheme);
         if (outlineWindow) ApplyWindowTheme(outlineWindow, UsingHighContrast() ? false : darkTheme);
@@ -406,16 +758,17 @@ public:
         value.updatesLastCheck = updatesLastCheck;
         if (window) {
             WINDOWPLACEMENT placement{}; placement.length = sizeof(placement);
-            if (GetWindowPlacement(window, &placement)) {
+            if (fullscreen ? (placement = windowedPlacement, true) : GetWindowPlacement(window, &placement)) {
                 value.hasWindow = true;
                 value.windowRect = placement.rcNormalPosition;
-                value.maximized = placement.showCmd == SW_SHOWMAXIMIZED || IsZoomed(window) != 0 ||
+                value.maximized = placement.showCmd == SW_SHOWMAXIMIZED || (!fullscreen && IsZoomed(window) != 0) ||
                     (placement.flags & WPF_RESTORETOMAXIMIZED) != 0;
             }
         }
         return value;
     }
     void SaveWindowPlacement() {
+        if (fullscreen) return;
         if (!settingsEnabled || !ConfigureSettings()) return;
         SettingsStore(settingsFile).Write(CollectSettings());
     }
@@ -641,14 +994,47 @@ public:
         int width = std::min(D(660), std::max(D(100), static_cast<int>(rc.right) - D(48)));
         MoveWindow(homeList, (rc.right - width) / 2, HomeListTop(), width, std::max(D(56), static_cast<int>(rc.bottom) - D(50) - HomeListTop()), FALSE);
         SendMessageW(homeList, LB_SETITEMHEIGHT, 0, D(56)); SendMessageW(homeList, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-        ShowWindow(homeList, !pages && !openingDocument && !recentEntries.empty() ? SW_SHOWNA : SW_HIDE);
+        bool visible = !pages && !openingDocument && !recentEntries.empty();
+        ShowWindow(homeList, visible ? SW_SHOWNA : SW_HIDE);
+        if (HWND clear = GetDlgItem(window, ForgetHistory)) {
+            MoveWindow(clear, (rc.right + width) / 2 - D(128), HomeListTop() - D(30), D(112), D(30), FALSE);
+            if (!visible && GetFocus() == clear) SetFocus(window);
+            ShowWindow(clear, visible ? SW_SHOWNA : SW_HIDE);
+            InvalidateRect(clear, nullptr, FALSE);
+        }
     }
 
 
 
+    void ToggleFullscreen() {
+        EndPageEdit(false);
+        if (!fullscreen) {
+            SaveWindowPlacement();
+            windowedPlacement = {sizeof(WINDOWPLACEMENT)};
+            GetWindowPlacement(window, &windowedPlacement);
+            windowedStyle = GetWindowLongPtrW(window, GWL_STYLE);
+            MONITORINFO monitor{sizeof(monitor)};
+            if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+            fullscreenOutline = outlinePinned;
+            fullscreen = true; outlinePinned = outlinePeek = false;
+            tabLayout.clear(); visibleTabIndices.clear(); homeTabBounds = overflowTabBounds = {};
+            SetWindowLongPtrW(window, GWL_STYLE, windowedStyle & ~WS_OVERLAPPEDWINDOW);
+            SetWindowPos(window, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+                monitor.rcMonitor.right - monitor.rcMonitor.left, monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        } else {
+            fullscreen = false; outlinePinned = fullscreenOutline;
+            SetWindowLongPtrW(window, GWL_STYLE, windowedStyle);
+            SetWindowPlacement(window, &windowedPlacement);
+            SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        }
+        ArrangeChrome(); Reflow(); Render(); SetFocus(window);
+    }
     void CycleFocus() {
         if (GetFocus() == window) {
-            if (outlinePinned && outlineTree) SetFocus(outlineTree);
+            if (outlinePinned && sidePanelMode == SidePanelMode::Thumbnails && thumbnailView) SetFocus(thumbnailView);
+            else if (outlinePinned && outlineTree) SetFocus(outlineTree);
             else if (HWND first = GetDlgItem(window, OpenMenu)) SetFocus(first);
         } else SetFocus(window);
     }
@@ -656,7 +1042,7 @@ public:
 
 
     void PeekOutline() {
-        if (outlinePinned || outlinePeek || dragging || GetCapture() == window || outline.entries.empty()) return;
+        if (fullscreen || outlinePinned || outlinePeek || dragging || GetCapture() == window || outline.entries.empty()) return;
         outlinePeek = true; ArrangeChrome(); SetTimer(window, 7, 200, nullptr);
     }
 
@@ -900,7 +1286,8 @@ public:
             return;
         }
         RequestOutline(); SetOutlinePinned(!outlinePinned);
-        SetFocus(outlinePinned ? outlineTree : window);
+        if (outlinePinned) SetFocus(sidePanelMode == SidePanelMode::Thumbnails && thumbnailView ? thumbnailView : outlineTree);
+        else SetFocus(window);
     }
     void NavigateOutline() {
         auto selectedItem = TreeView_GetSelection(outlineTree);
@@ -1009,8 +1396,9 @@ public:
         cache.clear(); cacheBytes = 0; planned.clear(); pageCoordinates.clear();
         EndSelection(); ClearSelection(); textPages.clear(); textPageChars.clear(); pendingText.clear();
         pageLinks.clear(); pendingLinks.clear(); linkHistory.clear();
-        searchPage = -1; searchBoxes.clear(); searching = false;
-        SetWindowTextW(findFeedback, L"");
+        ClearSearchState(true);
+        ClearThumbnails(false);
+        if (ThumbnailsVisible()) RequestVisibleThumbnails();
     }
     void RotateView() {
         if (!pages) return;
@@ -1252,7 +1640,7 @@ public:
         }
         Redraw();
     }
-    int ViewHeight() const { RECT rc{}; GetClientRect(window, &rc); return std::max<int>(1, rc.bottom - ContentTop() - D(26) - (searchVisible ? D(44) : 0)); }
+    int ViewHeight() const { RECT rc{}; GetClientRect(window, &rc); return std::max<int>(1, rc.bottom - ContentTop() - FooterPixels() - (searchVisible ? D(44) : 0)); }
     int ViewWidth() const { RECT rc{}; GetClientRect(window, &rc); return std::max<int>(1, rc.right - ViewLeft()); }
     std::int64_t MaxScroll() const { return std::max<std::int64_t>(0, layout.Total() - ViewHeight()); }
     void ScrollHorizontal(int value) {
@@ -1272,7 +1660,10 @@ public:
         scroll = std::max<std::int64_t>(0, std::min(value, MaxScroll()));
         int previous = page;
         if (pages) page = layout.PageAt(scroll + std::min(D(40), ViewHeight() / 2));
-        if (page != previous) PageStatus();
+        if (page != previous) {
+            PageStatus();
+            if (ThumbnailsVisible()) { EnsureThumbIndexVisible(page); InvalidateRect(thumbnailView, nullptr, FALSE); }
+        }
         UpdateOutlineHighlight();
         SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS};
         info.nMin = 0;
@@ -1331,6 +1722,7 @@ public:
             if (last + 1 < pages) wanted.push_back(last + 1);
             if (first > 0) wanted.push_back(first - 1);
         }
+        RequestSearchHighlights();
         if (wanted == planned && plannedVersion == viewVersion) return;
         planned = wanted; plannedVersion = viewVersion;
         std::vector<int> missing;
@@ -1355,7 +1747,7 @@ public:
         if (HWND clear = outlineWindow ? GetDlgItem(outlineWindow, OutlineFilterClear) : nullptr)
             ShowWindow(clear, SW_HIDE);
         outline = {}; pageCoordinates.clear(); outlineLoaded = outlinePending = false; PopulateOutline();
-        EndSelection(); ClearSelection(); textPages.clear(); pendingText.clear(); searchPage = -1; searchBoxes.clear();
+        EndSelection(); ClearSelection(); textPages.clear(); pendingText.clear(); ClearSearchState(true); ClearThumbnails(false);
         path = file; ++document; pages = 0; canCopy = canPrint = false; page = 0; scroll = 0; horizontal = 0; zoom = 0;
         zoomMode = ZoomMode::FitWidth; rotation = 0; searching = false;
         cache.clear(); cacheBytes = 0; layout.Reset(0); layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
@@ -1465,13 +1857,13 @@ public:
     RECT PageFieldRect() const { return { D(226), D(11), D(324), D(41) }; }
     RECT ZoomFieldRect() const { return { D(440), D(11), D(500), D(41) }; }
     bool PageFieldClick(int x, int y) {
-        if (!pages) return false;
+        if (fullscreen || !pages) return false;
         RECT field = PageFieldRect();
         if (x < field.left || x >= field.right || y < field.top || y >= field.bottom) return false;
         ShowPageEdit(); return true;
     }
     bool ZoomFieldClick(int x, int y) {
-        if (!pages) return false;
+        if (fullscreen || !pages) return false;
         RECT field = ZoomFieldRect();
         if (x < field.left || x >= field.right || y < field.top || y >= field.bottom) return false;
         ShowZoomMenu(); return true;
@@ -1528,8 +1920,10 @@ public:
         KillTimer(window, 9);
         if (!pages || searching) return;
         auto value = Text(query); if (value.empty()) { SetFocus(query); return; }
-        ClearSelection(); searching = true; status = L"Buscando…"; SetWindowTextW(findFeedback, L"Buscando…");
-        Redraw(); worker->Search(value, page, document, backwards);
+        ClearSelection(); searching = true; activeSearchQuery = value;
+        if (searchTotal < 0) { status = L"Buscando…"; SetWindowTextW(findFeedback, L"Buscando…"); }
+        Redraw();
+        searchRevision = worker->Search(value, page, document, backwards, searchOptions);
     }
     void PrintFile() {
         if (!pages || printing) return;
@@ -1624,15 +2018,19 @@ public:
         case Find: ShowSearch(); break;
         case FindNext: ShowSearch(false); Search(); break;
         case FindPrevious: ShowSearch(false); Search(true); break;
+        case FindOptionsCmd: ShowSearchOptionsMenu(); break;
         case FindClose: HideSearch(); break;
         case Copy: CopySelection(); break;
         case Outline: case OutlineRail: ToggleOutline(); break;
+        case NavigationModeCmd: SetSidePanelMode(SidePanelMode::Outline); break;
+        case ThumbnailsCmd: SetSidePanelMode(SidePanelMode::Thumbnails); break;
         case OutlineClose: SetOutlinePinned(false); SetFocus(window); break;
         case OutlinePin:
             if (outlinePinned) { SetOutlinePinned(false); PeekOutline(); }
             else SetOutlinePinned(true);
             break;
         case RotateCmd: RotateView(); break;
+        case FullscreenCmd: ToggleFullscreen(); break;
         case Print: PrintFile(); break;
         case OutlineFilterClear: ClearOutlineFilterText(); if (outlineFilter) SetFocus(outlineFilter); break;
         case Theme:
@@ -1657,6 +2055,7 @@ public:
         if (result->kind == Result::Printed) printing = false;
         if (result->document != document) return;
         if (result->rotation != rotation && (result->kind == Result::Image || result->kind == Result::Search ||
+            result->kind == Result::SearchHighlights || result->kind == Result::Thumbnail ||
             result->kind == Result::Geometry || result->kind == Result::LinksReady ||
             result->kind == Result::LinkFollowed || result->kind == Result::OutlineFollowed)) return;
         if (result->kind == Result::Failure && result->revision && result->revision != revision) return;
@@ -1811,6 +2210,7 @@ public:
             break;
         }
         case Result::Search:
+            if (result->revision != searchRevision) break;
             searching = false;
             if (!searchVisible && !textTest) break;
             if (result->text != Text(query)) break;
@@ -1822,10 +2222,49 @@ public:
                 ScrollTo(layout.Top(searchPage) + static_cast<std::int64_t>(top * layout.Height(searchPage)) - ViewHeight() / 3);
                 if (!searchBoxes.empty()) ScrollHorizontal(static_cast<int>(layout.Left(searchPage, ViewWidth()) + searchBoxes.front().left * layout.Width(searchPage) - ViewWidth() / 3.0));
                 status = L"Coincidencia en página " + std::to_wstring(result->page + 1) + L". F3: siguiente.";
-                auto feedback = L"Página " + std::to_wstring(result->page + 1);
-                SetWindowTextW(findFeedback, feedback.c_str());
-            } else { status = L"No se encontró el texto."; SetWindowTextW(findFeedback, L"Sin resultados"); }
+                UpdateSearchFeedback();
+                if (worker) worker->CountMatches(result->text, searchOptions, document, searchRevision, searchPage, searchMatch);
+                if (searchOptions.highlightAll) RequestSearchHighlights();
+            } else {
+                searchTotal = 0; searchOrdinal = 0; searchCountComplete = true;
+                searchHighlights.clear(); pendingSearchHighlights.clear();
+                status = L"No se encontró el texto."; SetWindowTextW(findFeedback, L"Sin resultados");
+            }
             Redraw(); CheckText(Result::Search); if (interfaceTest) CheckInterface(true); break;
+        case Result::SearchCount:
+            if ((!searchVisible && !textTest) || result->revision != searchRevision || result->text != activeSearchQuery) break;
+            searchTotal = result->match; searchOrdinal = result->ordinal; searchCountComplete = result->complete;
+            UpdateSearchFeedback(); Redraw(); if (interfaceTest) CheckInterface(true); break;
+        case Result::SearchHighlights:
+            if (!searchVisible || !searchOptions.highlightAll || result->revision != searchRevision || result->text != activeSearchQuery) break;
+            pendingSearchHighlights.erase(result->page);
+            searchHighlights[result->page] = std::move(result->boxes);
+            if (searchHighlights.size() > 24) {
+                auto victim = searchHighlights.begin();
+                for (auto it = searchHighlights.begin(); it != searchHighlights.end(); ++it)
+                    if (std::abs(it->first - page) > std::abs(victim->first - page)) victim = it;
+                searchHighlights.erase(victim);
+            }
+            Redraw(); if (interfaceTest) CheckInterface(true); break;
+        case Result::Thumbnail: {
+            if (result->revision != thumbRevision) break;
+            int index = result->page;
+            pendingThumbs.erase(index);
+            auto& entry = thumbCache[index];
+            if (entry.image) thumbCacheBytes -= entry.image->pixels.size();
+            thumbCacheBytes += result->pixels.size();
+            entry = {std::move(result), ++thumbClock};
+            if (thumbnailView) {
+                RECT rc{}; GetClientRect(thumbnailView, &rc);
+                int cell = ThumbCellHeight();
+                int first = std::max(0, thumbScroll / cell);
+                int last = std::min(pages - 1, (thumbScroll + static_cast<int>(rc.bottom)) / cell);
+                TrimThumbCache(first, last);
+                InvalidateRect(thumbnailView, nullptr, FALSE);
+            }
+            if (interfaceTest) CheckInterface(false, true);
+            break;
+        }
         case Result::Geometry: {
             pendingText.erase(result->page);
             textPages[result->page] = std::move(result->boxes);
@@ -1904,7 +2343,7 @@ public:
         visibleTabIndices.clear();
         homeTabBounds = {};
         overflowTabBounds = {};
-        if (tabs.empty()) return;
+        if (fullscreen || tabs.empty()) return;
         int height = TabBarHeight(), x = D(8), gap = D(4), closeW = D(26);
         int homeW = D(30), overflowW = D(30);
         int count = static_cast<int>(tabs.size());
@@ -2126,6 +2565,10 @@ public:
                     Endpoint selectionFirst, selectionLast;
                     auto text = textPages.find(i);
                     bool selectingHere = text != textPages.end() && SelectionRange(selectionFirst, selectionLast) && i >= selectionFirst.page && i <= selectionLast.page;
+                    if (searchVisible && searchOptions.highlightAll && !selectingHere) {
+                        auto hl = searchHighlights.find(i);
+                        if (hl != searchHighlights.end()) Highlight(dc, x, y, width, height, hl->second, RGB(255, 232, 128));
+                    }
                     if (i == searchPage && !selectingHere) Highlight(dc, x, y, width, height, searchBoxes, RGB(255, 193, 24));
                     if (selectingHere) {
                         int firstChar = i == selectionFirst.page ? selectionFirst.character : 0;
@@ -2140,10 +2583,10 @@ public:
             }
             SelectClipRgn(dc, nullptr);
         } else if (loading) {
-            RECT empty{0, ContentTop(), rc.right, rc.bottom - D(26)};
+            RECT empty{0, ContentTop(), rc.right, rc.bottom - FooterPixels()};
             SetDCBrushColor(dc, UiTheme().bar); FillRect(dc, &empty, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         } else if (!pages) {
-            RECT empty{0, ContentTop(), rc.right, rc.bottom - D(26)};
+            RECT empty{0, ContentTop(), rc.right, rc.bottom - FooterPixels()};
             SetDCBrushColor(dc, UiTheme().bar); FillRect(dc, &empty, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             int size = HomeImageSize(), top = ContentTop() + D(16);
             if (!welcomeLogo) welcomeLogo = LoadPngResource(IDB_CHUCAO_LOGO);
@@ -2191,6 +2634,7 @@ public:
             }
         }
         if (loading) DrawLoading(dc);
+        if (!fullscreen) {
         HPEN separator = CreatePen(PS_SOLID, 1, UiTheme().line); auto oldPen = SelectObject(dc, separator);
         MoveToEx(dc, 0, BarPixels() - 1, nullptr); LineTo(dc, rc.right, BarPixels() - 1);
         SelectObject(dc, oldPen); DeleteObject(separator);
@@ -2223,11 +2667,12 @@ public:
             SelectObject(dc, font); SetTextColor(dc, UiTheme().muted);
             DrawTextW(dc, zoomLabel.c_str(), -1, &zoomField, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
+        }
         if (searchVisible) {
-            RECT findBar{ViewLeft(), ContentTop() + ViewHeight(), rc.right, rc.bottom - D(26)};
+            RECT findBar{ViewLeft(), ContentTop() + ViewHeight(), rc.right, rc.bottom - FooterPixels()};
             SetDCBrushColor(dc, UiTheme().bar);
             FillRect(dc, &findBar, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-            int width = std::max(D(120), std::min(D(320), static_cast<int>(rc.right) - ViewLeft() - D(320)));
+            int width = std::max(D(120), std::min(D(320), static_cast<int>(rc.right) - ViewLeft() - D(360)));
             RECT field{ViewLeft() + D(12), findBar.top + D(6), ViewLeft() + D(60) + width, findBar.top + D(38)};
             UiRoundRect(dc, field, UiTheme().field, GetFocus() == query ? UiTheme().accent : UiTheme().line, D(10));
             {
@@ -2242,11 +2687,13 @@ public:
             RECT rule{findBar.left, findBar.top, findBar.right, findBar.top + std::max(1, D(1))};
             SetDCBrushColor(dc, UiTheme().line); FillRect(dc, &rule, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         }
+        if (!fullscreen) {
         RECT footerBar{0, rc.bottom - D(26), rc.right, rc.bottom};
         SetDCBrushColor(dc, UiTheme().bar); FillRect(dc, &footerBar, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         RECT footer{D(16), rc.bottom - D(24), rc.right - D(16), rc.bottom};
         SelectObject(dc, font); SetTextColor(dc, UiTheme().muted);
         if (!statusBar) DrawTextW(dc, status.c_str(), -1, &footer, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        }
         RestoreDC(dc, savedClip);
         if (dirty.right > dirty.left && dirty.bottom > dirty.top)
             BitBlt(target, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top,

@@ -69,7 +69,7 @@ Funciones
 Datos locales
   %LOCALAPPDATA%\ChucaoPDFReader\reading-state.dat guarda las rutas recientes y
   la posición de lectura. No contiene contraseñas ni el texto del documento.
-  Se puede borrar desde Opciones -> Borrar historial, o eliminar el
+  Se puede borrar desde Inicio -> Borrar historial, o eliminar el
   archivo con Chucao cerrado.
 
 Privacidad

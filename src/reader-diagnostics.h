@@ -61,9 +61,14 @@
             while (!tabs.empty()) CloseTab(activeTab);
             RefreshHomeRecents();
             ok = ok && recentEntries.size() == 2 && SendMessageW(homeList, LB_GETCOUNT, 0, 0) == 2;
+            HWND clear = GetDlgItem(window, ForgetHistory);
+            RECT action{}, list{};
+            GetWindowRect(clear, &action); GetWindowRect(homeList, &list);
+            ok = ok && (GetWindowLongPtrW(clear, GWL_STYLE) & WS_VISIBLE) && action.bottom == list.top && action.right <= list.right;
+
             ++sessionChecks; SaveTestImage(benchmarkReport + L".home.bmp", window);
             HWND options = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this));
-            ok = ok && options && SettingChecked(options, IDC_SETTINGS_RESTORE);
+            ok = ok && options && !GetDlgItem(options, IDC_SETTINGS_CLEAR) && SettingChecked(options, IDC_SETTINGS_RESTORE);
             if (options) { SaveTestImage(benchmarkReport + L".settings.bmp", options); DestroyWindow(options); }
             ++sessionChecks; BenchmarkResult(ok);
         }
@@ -273,7 +278,7 @@
             GetWindowRect(GetDlgItem(options, IDC_SETTINGS_DEFAULTAPPS), &defaults);
             GetWindowRect(GetDlgItem(options, IDC_SETTINGS_CHECK_NOW), &checkNow);
             ok = ok && defaults.left == checkNow.left;
-            for (int id : {IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS, IDC_SETTINGS_CLEAR}) {
+            for (int id : {IDC_SETTINGS_CHECK_NOW, IDC_SETTINGS_DEFAULTAPPS}) {
                 HWND link = GetDlgItem(options, id);
                 SendMessageW(link, WM_MOUSEMOVE, 0, 0);
                 ok = ok && GetPropW(link, L"ChucaoLinkHover") != nullptr;
@@ -304,15 +309,16 @@
         UpdateOutlinePeek(inside);
     }
 
-    void CheckInterface(bool searched = false) {
+    void CheckInterface(bool searched = false, bool thumbReady = false) {
         if (interfaceStep == 2) {
-            if (outlinePinned || outlinePeek || ViewLeft() != 0 || searchVisible || !outline.entries.empty()) { BenchmarkResult(false); return; }
+            if (outlinePinned || outlinePeek || ViewLeft() != 0 || searchVisible || !outline.entries.empty() || !thumbCache.empty()) { BenchmarkResult(false); return; }
             SaveTestImage(benchmarkReport + L".without-index.bmp", window); BenchmarkResult(true); return;
         }
         if (interfaceStep == 0) {
             if (!outlinePinned || outline.entries.empty() || GetParent(outlineWindow) != window ||
                 !(GetWindowLongPtrW(outlineWindow, GWL_STYLE) & WS_CHILD) || searchVisible ||
-                (GetWindowLongPtrW(query, GWL_STYLE) & WS_VISIBLE)) { BenchmarkResult(false); return; }
+                (GetWindowLongPtrW(query, GWL_STYLE) & WS_VISIBLE) ||
+                !thumbCache.empty() || !pendingThumbs.empty()) { BenchmarkResult(false); return; }
             int pinnedWidth = ViewWidth(); double oldZoom = zoom; ZoomMode oldMode = zoomMode;
             zoom = 3; zoomMode = ZoomMode::Manual; Reflow(); Render(); ScrollHorizontal(layout.MaxHorizontal(ViewWidth()) / 2);
             int anchor = layout.PageAt(scroll);
@@ -332,21 +338,48 @@
             if (ViewWidth() != pinnedWidth) { BenchmarkResult(false); return; }
             zoom = oldZoom; zoomMode = oldMode; Reflow(); Render();
             int height = ViewHeight(); ShowSearch(false);
-            if (!searchVisible || ViewHeight() != height - 44 || !(GetWindowLongPtrW(query, GWL_STYLE) & WS_VISIBLE)) { BenchmarkResult(false); return; }
+            if (!searchVisible || ViewHeight() != height - 44 || !(GetWindowLongPtrW(query, GWL_STYLE) & WS_VISIBLE) ||
+                !(GetWindowLongPtrW(GetDlgItem(window, FindOptionsCmd), GWL_STYLE) & WS_VISIBLE)) { BenchmarkResult(false); return; }
+            searchOptions.highlightAll = true;
+            searchOptions.wholeWords = true;
             interfaceStep = 1; SetWindowTextW(query, L"Chucao"); Search(); return;
         }
         if (interfaceStep == 1 && searched) {
             if (searchBoxes.empty() || searchPage != 0) { BenchmarkResult(false); return; }
+            if (!searchCountComplete || searchTotal < 1 || searchOrdinal < 1) return;
+            auto hlIt = searchHighlights.find(0);
+            if (hlIt == searchHighlights.end() || hlIt->second.empty()) return;
             auto box = searchBoxes.front(); TextPoint hit;
             int x = ViewLeft() + layout.Left(0, ViewWidth(), horizontal) + static_cast<int>((box.left + box.right) * .5 * layout.Width(0));
             int y = ContentTop() + static_cast<int>(layout.Top(0) - scroll + (box.top + box.bottom) * .5 * layout.Height(0));
             if (!PointOnPage(x, y, hit) || hit.page != 0) { BenchmarkResult(false); return; }
             SaveTestImage(benchmarkReport + L".interface.bmp", window);
             HideSearch();
-            if (searchVisible || Text(query) != L"Chucao" || !searchBoxes.empty()) { BenchmarkResult(false); return; }
+            if (searchVisible || Text(query) != L"Chucao" || !searchBoxes.empty() || !searchHighlights.empty()) { BenchmarkResult(false); return; }
             auto stale = std::make_unique<Result>(); stale->kind = Result::Search; stale->document = document;
             stale->text = L"Chucao"; stale->match = 0; stale->boxes = {box}; Receive(std::move(stale));
             if (!searchBoxes.empty()) { BenchmarkResult(false); return; }
+            // Fullscreen toggle and restoration.
+            Command(FullscreenCmd);
+            if (!fullscreen || BarPixels() != 0 || FooterPixels() != 0 || TabBarHeight() != 0 || outlinePinned ||
+                (GetWindowLongPtrW(GetDlgItem(window, OutlineRail), GWL_STYLE) & WS_VISIBLE)) { BenchmarkResult(false); return; }
+            SaveTestImage(benchmarkReport + L".fullscreen.bmp", window);
+            Command(FullscreenCmd);
+            if (fullscreen || BarPixels() == 0 || FooterPixels() == 0 || !outlinePinned) { BenchmarkResult(false); return; }
+            // On-demand thumbnails: still empty until switching to Thumbnails mode.
+            if (!thumbCache.empty() || !pendingThumbs.empty()) { BenchmarkResult(false); return; }
+            interfaceStep = 3;
+            Command(ThumbnailsCmd);
+            if (!ThumbnailsVisible() || !(GetWindowLongPtrW(thumbnailView, GWL_STYLE) & WS_VISIBLE) ||
+                (GetWindowLongPtrW(outlineTree, GWL_STYLE) & WS_VISIBLE)) { BenchmarkResult(false); return; }
+            return;
+        }
+        if (interfaceStep == 3 && thumbReady) {
+            if (thumbCache.empty() || thumbCacheBytes == 0 || thumbCacheBytes > MaxThumbBytes) { BenchmarkResult(false); return; }
+            SaveTestImage(benchmarkReport + L".thumbs.bmp", window);
+            Command(NavigationModeCmd);
+            if (ThumbnailsVisible() || (GetWindowLongPtrW(thumbnailView, GWL_STYLE) & WS_VISIBLE) ||
+                !(GetWindowLongPtrW(outlineTree, GWL_STYLE) & WS_VISIBLE)) { BenchmarkResult(false); return; }
             interfaceStep = 2; Load(path.substr(0, path.find_last_of(L"\\/") + 1) + L"sample.pdf");
         }
     }

@@ -19,7 +19,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SendMessageW(app->tooltip, TTM_SETMAXTIPWIDTH, 0, app->D(320));
         struct Control { const wchar_t* text; int id; };
         Control buttons[] = {{L"Abrir PDF (Ctrl+O)", OpenMenu},
-            {L"Mostrar u ocultar el índice (Ctrl+B)", Outline}, {L"Buscar en el documento (Ctrl+F)", Find},
+            {L"Panel lateral: índice y miniaturas (Ctrl+B)", Outline}, {L"Buscar en el documento (Ctrl+F)", Find},
             {L"Página anterior", Previous}, {L"Página siguiente", Next}, {L"Alejar", Smaller},
             {L"Acercar", Larger}, {L"Ajustar al ancho (Ctrl+0); página (Ctrl+1); alto (Ctrl+2)", Fit},
             {L"Girar 90° (Ctrl+R)", RotateCmd}, {L"Imprimir (Ctrl+P)", Print}};
@@ -32,6 +32,11 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         // A single click must open the recent PDF even when the item was already
         // selected, so wait for the button-up instead of relying on LBN_SELCHANGE.
         SetWindowSubclass(app->homeList, HomeListProc, 1, 0);
+        HWND clearHistory = CreateWindowW(L"BUTTON", L"Borrar historial", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
+            0, 0, 1, 1, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(ForgetHistory)), nullptr, nullptr);
+        SetWindowTheme(clearHistory, L"", L"");
+        SetWindowSubclass(clearHistory, IconButtonProc, 1, 0);
+        SetAccessibleName(clearHistory, L"Borrar historial de PDF recientes");
         app->IconButton(window, OutlineRail, L"Desplegar el índice");
         app->outlineWindow = CreateWindowExW(WS_EX_CONTROLPARENT, L"ChucaoOutline", L"Contenido del documento", WS_CHILD | WS_CLIPCHILDREN,
             0, app->ContentTop(), app->D(260), app->D(500), window, nullptr, GetModuleHandleW(nullptr), app);
@@ -42,7 +47,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SendMessageW(app->pageEdit, EM_SETLIMITTEXT, 10, 0);
         SetAccessibleName(app->pageEdit, L"Ir a la página");
         struct Accessible { int id; const wchar_t* name; };
-        const Accessible names[] = {{OpenMenu, L"Abrir PDF y recientes"}, {Outline, L"Mostrar u ocultar el índice"},
+        const Accessible names[] = {{OpenMenu, L"Abrir PDF y recientes"}, {Outline, L"Panel lateral de índice y miniaturas"},
             {Find, L"Buscar en el documento"}, {Previous, L"Página anterior"}, {Next, L"Página siguiente"},
             {Smaller, L"Alejar"}, {Larger, L"Acercar"}, {Fit, L"Ajustar al ancho, a la página o al alto"}, {RotateCmd, L"Girar 90 grados"}, {Print, L"Imprimir"},
             {Theme, L"Opciones de tema y sesión"}, {About, L"Acerca de Chucao"}};
@@ -53,7 +58,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             0, 0, 1, 1, window, nullptr, nullptr, nullptr);
         app->IconButton(window, FindPrevious, L"Coincidencia anterior (Mayús+Enter)");
         app->IconButton(window, FindNext, L"Coincidencia siguiente (Enter / F3)");
+        app->IconButton(window, FindOptionsCmd, L"Opciones de búsqueda");
         app->IconButton(window, FindClose, L"Cerrar búsqueda (Escape)");
+        SetAccessibleName(GetDlgItem(window, FindOptionsCmd), L"Opciones de búsqueda");
         SendMessageW(app->query, EM_SETLIMITTEXT, 256, 0);
         app->ApplyFonts();
         app->LoadTheme();
@@ -70,6 +77,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             suggested->right - suggested->left, suggested->bottom - suggested->top,
             SWP_NOZORDER | SWP_NOACTIVATE);
         app->CreateFonts();
+        app->ClearThumbnails(true);
         app->previousContentWidth = 0;
         app->ArrangeChrome();
         app->Reflow(); app->Render();
@@ -95,8 +103,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         else if (LOWORD(wp) == PageEdit && HIWORD(wp) == EN_KILLFOCUS) { app->CancelPageEdit(false); }
         else if (LOWORD(wp) == PageEdit) { /* EN_CHANGE/EN_SETFOCUS: the field manages itself. */ }
         else if (LOWORD(wp) == Query && HIWORD(wp) == EN_CHANGE) {
-            app->searching = false; app->searchPage = -1; app->searchBoxes.clear();
-            SetWindowTextW(app->findFeedback, L"");
+            app->ClearSearchState(true);
             KillTimer(window, 9);
             if (app->searchVisible && app->pages && GetWindowTextLengthW(app->query)) SetTimer(window, 9, 220, nullptr);
             if (app->worker) app->worker->CancelSearch(); app->Redraw();
@@ -176,13 +183,15 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (reinterpret_cast<HWND>(wp) == window && LOWORD(lp) == HTCLIENT) {
             POINT mouse{}; GetCursorPos(&mouse); ScreenToClient(window, &mouse);
             if (app->pages) {
-                RECT field = app->PageFieldRect();
-                if (mouse.x >= field.left && mouse.x < field.right && mouse.y >= field.top && mouse.y < field.bottom) {
-                    SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE;
-                }
-                RECT zfield = app->ZoomFieldRect();
-                if (mouse.x >= zfield.left && mouse.x < zfield.right && mouse.y >= zfield.top && mouse.y < zfield.bottom) {
-                    SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE;
+                if (!app->fullscreen) {
+                    RECT field = app->PageFieldRect();
+                    if (mouse.x >= field.left && mouse.x < field.right && mouse.y >= field.top && mouse.y < field.bottom) {
+                        SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE;
+                    }
+                    RECT zfield = app->ZoomFieldRect();
+                    if (mouse.x >= zfield.left && mouse.x < zfield.right && mouse.y >= zfield.top && mouse.y < zfield.bottom) {
+                        SetCursor(LoadCursor(nullptr, IDC_HAND)); return TRUE;
+                    }
                 }
                 Reader::TextPoint point;
                 if (app->PointOnPage(mouse.x, mouse.y, point)) { SetCursor(LoadCursor(nullptr, app->LinkAt(point) ? IDC_HAND : IDC_IBEAM)); return TRUE; }
