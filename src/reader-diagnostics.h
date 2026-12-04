@@ -309,6 +309,35 @@
         UpdateOutlinePeek(inside);
     }
 
+    void CheckThumbnailStress() {
+        if (thumbnailStressStage == 2) return;
+        if (thumbnailStressStage == 0) {
+            if (pages != 64 || !thumbCache.empty() || !pendingThumbs.empty()) { BenchmarkResult(false); return; }
+            SetSidePanelMode(SidePanelMode::Thumbnails); SetOutlinePinned(true);
+            auto firstRevision = thumbRevision;
+            for (int step = 0; step < 200; ++step)
+                ScrollThumbnails(((step * 17) % pages) * ThumbCellHeight());
+            if (thumbRevision < firstRevision + 100 || pendingThumbs.size() > 12) { BenchmarkResult(false); return; }
+            auto stale = std::make_unique<Result>(); stale->kind = Result::Thumbnail;
+            stale->document = document; stale->rotation = rotation; stale->revision = firstRevision;
+            size_t before = thumbCache.size(); Receive(std::move(stale));
+            if (thumbCache.size() != before) { BenchmarkResult(false); return; }
+            thumbnailStressStage = 1;
+            Render(); return;
+        }
+        auto first = thumbCache.find(thumbFirstRequested);
+        auto documentImage = cache.find(page);
+        if (first == thumbCache.end() || documentImage == cache.end() || documentImage->second.version != viewVersion) return;
+        for (const auto& entry : thumbCache) {
+            if (entry.first < thumbFirstRequested - 2 || entry.first > thumbLastRequested + 2) { BenchmarkResult(false); return; }
+        }
+        if (thumbCacheBytes > MaxThumbBytes || pendingThumbs.size() > 12) { BenchmarkResult(false); return; }
+        SaveTestImage(benchmarkReport + L".thumbs.bmp", thumbnailView);
+        SetOutlinePinned(false);
+        if (ThumbnailsVisible() || !pendingThumbs.empty() || thumbBatchActive) { BenchmarkResult(false); return; }
+        thumbnailStressStage = 2; BenchmarkResult(true);
+    }
+
     void CheckInterface(bool searched = false, bool thumbReady = false) {
         if (interfaceStep == 2) {
             if (outlinePinned || outlinePeek || ViewLeft() != 0 || searchVisible || !outline.entries.empty() || !thumbCache.empty()) { BenchmarkResult(false); return; }
@@ -354,6 +383,13 @@
             int y = ContentTop() + static_cast<int>(layout.Top(0) - scroll + (box.top + box.bottom) * .5 * layout.Height(0));
             if (!PointOnPage(x, y, hit) || hit.page != 0) { BenchmarkResult(false); return; }
             SaveTestImage(benchmarkReport + L".interface.bmp", window);
+            int totalBeforeStale = searchTotal, ordinalBeforeStale = searchOrdinal;
+            auto staleCount = std::make_unique<Result>(); staleCount->kind = Result::SearchCount;
+            staleCount->document = document; staleCount->rotation = rotation;
+            staleCount->revision = searchRevision - 1; staleCount->text = activeSearchQuery;
+            staleCount->match = 99999; staleCount->ordinal = 99999; staleCount->complete = true;
+            Receive(std::move(staleCount));
+            if (searchTotal != totalBeforeStale || searchOrdinal != ordinalBeforeStale) { BenchmarkResult(false); return; }
             HideSearch();
             if (searchVisible || Text(query) != L"Chucao" || !searchBoxes.empty() || !searchHighlights.empty()) { BenchmarkResult(false); return; }
             auto stale = std::make_unique<Result>(); stale->kind = Result::Search; stale->document = document;

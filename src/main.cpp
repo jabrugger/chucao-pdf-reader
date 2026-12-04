@@ -129,6 +129,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     app.started = started;
     app.navigationTest = navigationTest;
     app.interfaceTest = interfaceTest;
+    app.thumbnailStressTest = thumbnailStressTest;
     app.textTest = textTest;
     app.outlineTest = outlineTest;
     app.destinationsTest = destinationsTest;

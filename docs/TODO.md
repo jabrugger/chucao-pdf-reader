@@ -39,6 +39,25 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Búsqueda avanzada: opciones, contador y resaltado de coincidencias.
 - [x] Miniaturas bajo demanda en el panel lateral, con caché acotada.
 
+## Revisión posterior a 0.2.25 — 2026-12-04
+
+- [x] Revisar los commits `4bcf259` y `86cfa80`, compilar el estado actual y
+  verificar los diagnósticos de interfaz y Opciones; ambos pasaron. CI aprobado
+  para ambos commits. No había issues abiertas en GitHub al revisar.
+- [ ] Incluir la corrección de textos recortados de Opciones (`86cfa80`) en el
+  próximo paquete. La release 0.2.25 apunta a `4bcf259` y sus assets son anteriores.
+- [x] Cancelar las miniaturas pendientes cuando cambia el grupo de páginas
+  visible. El documento y las interacciones tienen prioridad sobre miniaturas
+  y recuentos de fondo, que ceden el turno después de cada página.
+  Verificado con 10.000 reemplazos de trabajos, 500 lotes del worker y 200
+  desplazamientos en la interfaz sobre un PDF de 64 páginas; caché acotada,
+  descarte de resultados obsoletos y cierre del panel: OK.
+- [x] Ampliar las pruebas de búsqueda para mayúsculas, acentos, palabras completas,
+  posiciones del texto, conteo, navegación circular y cambios de consulta durante
+  el recuento. Prueba con PDFium y worker reales integrada en consola, CTest y CI.
+- [x] Corregir el reinicio involuntario de F3 al alternar «Resaltar todas»:
+  la presentación conserva la consulta, la posición y el recuento almacenado.
+
 ## Próxima tanda, en orden
 
 - [x] Evitar ayudas abiertas permanentemente: foco inicial en el tema seleccionado,

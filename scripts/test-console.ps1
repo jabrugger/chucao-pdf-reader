@@ -10,7 +10,7 @@ $isolated = [IO.Path]::Combine($results, 'console-' + [Guid]::NewGuid().ToString
 $cases = @(
     @('update-test'), @('layout-test'), @('messages-test'), @('association-test'),
     @('reading-state-test', "$isolated/state"), @('recent-test', "$isolated/recent"),
-    @('preferences-test', "$isolated/preferences"), @('robustness-test', "$isolated/robust"),
+    @('preferences-test', "$isolated/preferences"), @('search-worker-test', "$isolated/search"), @('robustness-test', "$isolated/robust"),
     @('outline-test', $results), @('links-test', $results),
     @('password-test', "$root/tests/fixtures/passwords")
 )
@@ -19,3 +19,13 @@ foreach ($case in $cases) {
     & ([IO.Path]::Combine($ToolDirectory, $case[0] + '.exe')) @arguments
     if ($LASTEXITCODE -ne 0) { throw "Falló $($case[0])." }
 }
+
+$stressPdf = [IO.Path]::Combine($isolated, 'search', ('search-caf' + [char]0xe9 + '.pdf'))
+$stressReport = [IO.Path]::Combine($isolated, 'thumbnail-stress.json')
+$stressArguments = @('--benchmark-thumbnail-stress', ('"' + $stressPdf + '"'), ('"' + $stressReport + '"'))
+$stress = Start-Process -FilePath ([IO.Path]::Combine($ToolDirectory, 'Chucao.exe')) -ArgumentList $stressArguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
+if (!$stress.WaitForExit(30000)) { $stress.Kill(); throw 'La prueba de miniaturas excedió 30 segundos.' }
+if ($stress.ExitCode -ne 0 -or !([IO.File]::ReadAllText($stressReport) | ConvertFrom-Json).success) {
+    throw 'Falló la cancelación de miniaturas al cambiar rápidamente de páginas.'
+}
+Write-Host 'Miniaturas: 200 cambios de vista, resultados obsoletos, render del documento y cierre del panel: OK.'

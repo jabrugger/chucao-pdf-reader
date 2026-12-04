@@ -22,11 +22,14 @@ public:
     size_t thumbCacheBytes = 0;
     unsigned long long thumbClock = 0, thumbRevision = 0;
     bool thumbBatchActive = false;
+    int thumbFirstRequested = -1, thumbLastRequested = -1;
     static constexpr size_t MaxThumbBytes = 12 * 1024 * 1024;
     static constexpr size_t MaxThumbCount = 48;
     int thumbScroll = 0, thumbHover = -1, thumbFocus = -1;
     bool searchVisible = false, outlinePinned = false, outlinePeek = false, outlineAutoShow = true, arranging = false;
     bool interfaceTest = false;
+    bool thumbnailStressTest = false;
+    int thumbnailStressStage = 0;
     int interfaceStep = 0;
     bool pageEditActive = false;
     int previousContentWidth = 0;
@@ -553,10 +556,14 @@ public:
         if (!ThumbnailsVisible() || !worker) return;
         RECT rc{}; GetClientRect(thumbnailView, &rc);
         if (rc.right <= 0 || rc.bottom <= 0) return;
-        if (!thumbBatchActive) { thumbRevision = worker->StartThumbnailBatch(); thumbBatchActive = true; }
         int cell = ThumbCellHeight();
         int first = std::max(0, thumbScroll / cell);
         int last = std::min(pages - 1, (thumbScroll + static_cast<int>(rc.bottom)) / cell);
+        if (!thumbBatchActive || first != thumbFirstRequested || last != thumbLastRequested) {
+            thumbRevision = worker->StartThumbnailBatch(); thumbBatchActive = true;
+            thumbFirstRequested = first; thumbLastRequested = last;
+            pendingThumbs.clear();
+        }
         int maxW = std::max(D(64), static_cast<int>(rc.right) - D(36));
         int maxH = D(132);
         std::vector<int> order;
@@ -2180,6 +2187,7 @@ public:
                 }
                 else if (sessionTest) CheckSessionImage();
                 else if (tabsTest) CheckTabsImage();
+                else if (thumbnailStressTest) CheckThumbnailStress();
                 else if (fitTest) CheckFit();
                 else if (textTest) CheckText(Result::Image);
                 else if (navigationTest) { PostMessageW(window, WM_TIMER, 3, 0); }
@@ -2263,6 +2271,7 @@ public:
                 InvalidateRect(thumbnailView, nullptr, FALSE);
             }
             if (interfaceTest) CheckInterface(false, true);
+            if (thumbnailStressTest) CheckThumbnailStress();
             break;
         }
         case Result::Geometry: {

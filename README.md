@@ -213,6 +213,14 @@ incorporarla a Chucao. Ver [mediciones](docs/performance.md).
 
 ## Verificación
 
+`scripts/test-console.ps1` incluye la regresión `search-worker-test`: usa PDFium
+real para verificar mayúsculas, palabras completas, acentos, posiciones originales
+del texto, recuentos, navegación circular y cambios de consulta durante el recuento.
+También comprueba 10.000 reemplazos de trabajos de miniaturas y la prioridad del
+renderizado del documento. La prueba oculta de interfaz recorre 200 vistas de un
+PDF de 64 páginas y descarta miniaturas obsoletas. Se ejecutan en CTest y CI.
+
+
 Las pruebas incluyen enlaces directos y nombrados, posiciones XYZ, rotación y
 recorte, y regreso desde un enlace con zoom alto y desplazamiento horizontal.
 Los enlaces HTTP/HTTPS solo se envían al navegador por un clic explícito.

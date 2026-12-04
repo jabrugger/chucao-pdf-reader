@@ -1,4 +1,5 @@
 #pragma once
+#include "pdf-job-queue.h"
 // Background PDF worker thread and its result messages.
 // Internal fragment of main.cpp: include it only from there, after the Windows/PDFium headers.
 namespace {
@@ -30,7 +31,7 @@ class PdfWorker {
     HWND owner_;
     std::mutex mutex_;
     std::condition_variable wake_;
-    std::deque<std::function<void()>> jobs_;
+    PdfJobQueue jobs_;
     bool stopping_ = false;
     FPDF_DOCUMENT pdf_ = nullptr;
     int rotation_ = 0;
@@ -64,7 +65,7 @@ class PdfWorker {
         std::vector<int> counts;
     };
     void QueueCountPage(std::shared_ptr<CountRequest> scan) {
-        Queue([this, scan] {
+        QueueBackground([this, scan] {
             auto cancelled = [&] { return cancelled_ || !pdf_ || scan->document != wantedDocument_ || scan->revision != searchRevision_; };
             if (cancelled()) return;
             auto page = LoadPage(scan->page);
@@ -109,7 +110,11 @@ class PdfWorker {
         if (PostMessageW(owner_, Ready, 0, reinterpret_cast<LPARAM>(result.get()))) result.release();
     }
     void Queue(std::function<void()> job) {
-        { std::lock_guard<std::mutex> lock(mutex_); jobs_.push_back(std::move(job)); }
+        { std::lock_guard<std::mutex> lock(mutex_); jobs_.Push(std::move(job)); }
+        wake_.notify_one();
+    }
+    void QueueBackground(std::function<void()> job, bool thumbnail = false) {
+        { std::lock_guard<std::mutex> lock(mutex_); jobs_.PushBackground(std::move(job), thumbnail); }
         wake_.notify_one();
     }
     void Run() {
@@ -119,9 +124,9 @@ class PdfWorker {
             std::function<void()> job;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
-                wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
-                if (stopping_ && jobs_.empty()) break;
-                job = std::move(jobs_.front()); jobs_.pop_front();
+                wake_.wait(lock, [this] { return stopping_ || !jobs_.Empty(); });
+                if (stopping_ && jobs_.Empty()) break;
+                job = jobs_.Take();
             }
             job();
         }
@@ -138,7 +143,7 @@ public:
     void Load(std::wstring path, std::wstring password, unsigned long long document, bool suppliedPassword = false) {
         wantedDocument_ = document;
         ++searchRevision_;
-        ++thumbnailRevision_;
+        CancelThumbnails();
         ++revision_;
         Queue([this, path, password = std::move(password), document, suppliedPassword]() mutable {
             EraseSecretOnExit<wchar_t> wipePassword{password};
@@ -162,7 +167,7 @@ public:
         });
     }
     void Close(unsigned long long document) {
-        wantedDocument_ = document; ++revision_; ++searchRevision_; ++thumbnailRevision_;
+        wantedDocument_ = document; ++revision_; ++searchRevision_; CancelThumbnails();
         Queue([this, document] {
             if (cancelled_ || document != wantedDocument_) return;
             if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
@@ -172,7 +177,7 @@ public:
         });
     }
     void SetRotation(int rotation, unsigned long long document) {
-        ++revision_; ++searchRevision_; ++thumbnailRevision_;
+        ++revision_; ++searchRevision_; CancelThumbnails();
         Queue([this, rotation, document] {
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
             rotation_ = rotation; searchPage_ = searchIndex_ = -1; lastQuery_.clear(); countedQuery_.clear(); countedPages_.clear();
@@ -273,10 +278,13 @@ public:
         });
         return revision;
     }
-    void CancelThumbnails() { ++thumbnailRevision_; }
-    unsigned long long StartThumbnailBatch() { return ++thumbnailRevision_; }
+    void CancelThumbnails() {
+        ++thumbnailRevision_;
+        std::lock_guard<std::mutex> lock(mutex_); jobs_.CancelThumbnails();
+    }
+    unsigned long long StartThumbnailBatch() { CancelThumbnails(); return thumbnailRevision_; }
     void RenderThumbnail(int index, int maxWidth, int maxHeight, unsigned long long document, unsigned long long thumbRevision) {
-        Queue([this, index, maxWidth, maxHeight, document, thumbRevision] {
+        QueueBackground([this, index, maxWidth, maxHeight, document, thumbRevision] {
             if (cancelled_ || !pdf_ || document != document_ || document != wantedDocument_ || thumbRevision != thumbnailRevision_) return;
             FPDF_PAGE pdfPage = LoadPage(index);
             if (!pdfPage) return;
@@ -314,7 +322,7 @@ public:
             FPDF_ClosePage(pdfPage);
             if (rendered && !cancelled_ && document == wantedDocument_ && thumbRevision == thumbnailRevision_)
                 Send(std::move(result));
-        });
+        }, true);
     }
     void CancelSearch() { ++searchRevision_; }
     unsigned long long Search(std::wstring query, int page, unsigned long long document, bool backwards = false, SearchOptions options = {}) {
@@ -325,7 +333,7 @@ public:
             auto result = std::make_unique<Result>(); result->kind = Result::Search;
             result->text = query; result->revision = searchRevision;
             int count = FPDF_GetPageCount(pdf_);
-            bool continuing = query == lastQuery_ && options == lastSearchOptions_ && searchPage_ == page;
+            bool continuing = query == lastQuery_ && options.SameQueryOptions(lastSearchOptions_) && searchPage_ == page;
             int limit = continuing ? searchIndex_ : (backwards ? 2000000000 : -1);
             for (int step = 0; step <= count && !cancelled(); ++step) {
                 int index = (page + (backwards ? -step : step) + count) % count;
@@ -356,7 +364,7 @@ public:
         Queue([this, query, options, document, revision, selectedPage, selectedIndex] {
             auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || revision != searchRevision_; };
             if (cancelled()) return;
-            if (query == countedQuery_ && options == countedOptions_ && !countedPages_.empty()) {
+            if (query == countedQuery_ && options.SameQueryOptions(countedOptions_) && !countedPages_.empty()) {
                 int total = 0, ordinal = 0;
                 for (int i = 0; i < static_cast<int>(countedPages_.size()); ++i) {
                     total = static_cast<int>(std::min(2000000000LL, static_cast<long long>(total) + countedPages_[i]));

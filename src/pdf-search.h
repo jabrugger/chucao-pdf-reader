@@ -8,9 +8,10 @@
 
 struct SearchOptions {
     bool matchCase = false, wholeWords = false, ignoreAccents = false, highlightAll = false;
-    bool operator==(const SearchOptions& other) const {
+    // Highlighting only changes presentation, not the query or its navigation.
+    bool SameQueryOptions(const SearchOptions& other) const {
         return matchCase == other.matchCase && wholeWords == other.wholeWords &&
-            ignoreAccents == other.ignoreAccents && highlightAll == other.highlightAll;
+            ignoreAccents == other.ignoreAccents;
     }
 };
 struct PdfTextMatch { int first = 0, count = 0; };
