@@ -1,10 +1,15 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-04.
+Actualizado: 2026-12-09.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
 El contexto de las etapas está en [roadmap.md](roadmap.md).
+
+## Icono — 2026-12-09
+
+- [x] Redondear también el contorno exterior del marco blanco, con transparencia
+  suavizada en los diez tamaños del ICO y en los PNG. Dibujo y colores intactos.
 
 ## Auditoría de Gemini — 0.2.21
 

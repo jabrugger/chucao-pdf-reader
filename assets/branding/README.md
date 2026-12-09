@@ -3,6 +3,9 @@
 Imagen del chucao aportada y elegida por el usuario el 2026-11-13, para usar como
 icono e imagen del software. Se conserva el dibujo original, incluidos sus colores,
 fondo, proporciones y márgenes. No se rediseñó ni se generó una variante del personaje.
+Desde el 2026-12-09, los PNG y el ICO redondean también el contorno exterior del
+marco blanco mediante transparencia suavizada. El radio exterior suma el margen
+al radio interior; los colores y el dibujo permanecen intactos.
 
 - chucao-original.jpg: archivo original aportado por el usuario.
 - chucao.png: versión PNG de 1024 píxeles para documentación y usos gráficos.
@@ -11,7 +14,8 @@ fondo, proporciones y márgenes. No se rediseñó ni se generó una variante del
 - chucao-home.bmp: recurso de 256 píxeles para pintar la bienvenida con GDI.
 
 Los derivados se preparan con scripts/prepare-branding.ps1 usando System.Drawing
-de Windows. Son conversiones y cambios de tamaño, sin modificación del contenido.
+de Windows. Son conversiones y cambios de tamaño, sin modificación del contenido del dibujo. El contorno exterior se genera con una
+máscara de transparencia; el BMP de respaldo conserva su fondo blanco para GDI.
 El script puede ejecutarse con el original ya versionado; no requiere la carpeta
 Downloads de la PC donde se recibió la imagen.
 
