@@ -206,15 +206,15 @@ std::wstring Text(HWND window) {
     value.resize(wcslen(value.c_str()));
     return value;
 }
-// Owner-drawn checkboxes do not keep the native BM_SETCHECK state; store it per
-// control so drawing, settings and the dialog tests agree.
+// Keep real checkbox/radio state so UI Automation and screen readers see it.
+// Painting is customized separately; semantics stay native.
 bool SettingChecked(HWND dialog, int id) {
     HWND button = GetDlgItem(dialog, id);
-    return button && GetWindowLongPtrW(button, GWLP_USERDATA) != 0;
+    return button && SendMessageW(button, BM_GETCHECK, 0, 0) == BST_CHECKED;
 }
 void SetSettingChecked(HWND dialog, int id, bool checked) {
     if (HWND button = GetDlgItem(dialog, id)) {
-        SetWindowLongPtrW(button, GWLP_USERDATA, checked ? 1 : 0);
+        SendMessageW(button, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
         InvalidateRect(button, nullptr, FALSE);
     }
 }

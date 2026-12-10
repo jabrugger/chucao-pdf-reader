@@ -50,6 +50,16 @@ LRESULT CALLBACK SettingsHelpProc(HWND button, UINT message, WPARAM wp, LPARAM l
 }
 INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     auto app = reinterpret_cast<Reader*>(GetWindowLongPtrW(dialog, DWLP_USER));
+    auto syncTheme = [&](HWND dlg) {
+        for (int id : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK}) {
+            bool chosen = id == IDC_SETTINGS_THEME_SYSTEM ? app->followSystemTheme :
+                !app->followSystemTheme && (id == IDC_SETTINGS_THEME_DARK ? app->darkTheme : !app->darkTheme);
+            SetSettingChecked(dlg, id, chosen);
+            HWND button = GetDlgItem(dlg, id);
+            auto style = GetWindowLongPtrW(button, GWL_STYLE);
+            SetWindowLongPtrW(button, GWL_STYLE, chosen ? style | WS_TABSTOP : style & ~WS_TABSTOP);
+        }
+    };
     auto syncAutoUpdate = [&](HWND dlg) {
         bool installed = IsInstalledCopy();
         bool enabled = installed && SettingChecked(dlg, IDC_SETTINGS_UPDATES);
@@ -62,6 +72,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     };
     if (message == WM_INITDIALOG) {
         app = reinterpret_cast<Reader*>(lp); SetWindowLongPtrW(dialog, DWLP_USER, lp);
+        syncTheme(dialog);
         SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
         SetSettingChecked(dialog, IDC_SETTINGS_OUTLINE, app->autoShowOutline);
         SetSettingChecked(dialog, IDC_SETTINGS_UPDATES, app->checkUpdates);
@@ -417,6 +428,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             syncAutoUpdate(dialog);
             SendMessageW(dialog, WM_SETREDRAW, FALSE, 0);
             app->ApplyPalette(value.dark, false);
+            syncTheme(dialog);
             SendMessageW(dialog, WM_SETREDRAW, TRUE, 0);
             bool saved = value.restoreSession ? app->SaveSession() : !wasRestoring || SessionStore(app->SessionFile()).Write({});
             SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, saved ? L"" : L"No se pudo actualizar la sesión guardada.");

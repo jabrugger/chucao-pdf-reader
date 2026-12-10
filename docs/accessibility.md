@@ -1,5 +1,24 @@
 # Accesibilidad y teclado — 2026-11-18
 
+## Revisión de Opciones — 2026-12-10
+
+Los controles de Opciones conservan ahora tipos nativos `BS_CHECKBOX` y
+`BS_RADIOBUTTON`, con estado `BM_SETCHECK`. El dibujo personalizado se mantiene
+mediante la subclase de pintura, para exponer rol, selección y disponibilidad
+sin cambiar el diseño ni agregar bibliotecas.
+
+La prueba `--benchmark-theme` consulta `IAccessible` en los cinco checkboxes y
+las tres opciones de tema. Comprueba sus roles y que los estados marcado y
+deshabilitado coincidan con los controles. También vuelve a comprobar las
+opciones de tema al cambiarlas. Resultado local: correcto el 2026-12-10;
+`test-results/a11y-theme.json` tiene `success:true` y el informe de ayudas no
+contiene fallos. Incluye foco, Escape y cierre automático de tooltips.
+
+Esto valida los controles de Opciones, no la lectura del contenido del PDF.
+El lienzo del documento todavía no expone una estructura de texto accesible.
+No se ha validado el anuncio por voz con Narrador/NVDA. Las pruebas de DPI
+simulado tampoco sustituyen una prueba en varios monitores físicos.
+
 La interfaz se puede recorrer sin mouse. Los controles propios conservan el foco
 visible cuando se llega con Tab y lo ocultan al hacer clic, de modo que el anillo
 de foco no aparece por accidente con el puntero.

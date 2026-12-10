@@ -105,7 +105,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     auto started = std::chrono::steady_clock::now();
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     #include "diagnostic-options.h"
-    if (!benchmark && !shellBenchmark && TryRunPendingUpdate(argc, argv)) {
+    if (!benchmark && !shellBenchmark && !inspectUi && TryRunPendingUpdate(argc, argv)) {
         if (argv) LocalFree(argv);
         return 0;
     }
@@ -150,8 +150,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (std::wstring(argv[i]) == L"--test-rotation=" + std::to_wstring(turn)) app.testRotation = turn;
     app.updatesTest = updatesTest;
     if (updatesTest) { app.updatesTestFile = argv[2]; app.benchmarkReport = argv[3]; }
-    app.readingStateEnabled = !benchmark && !shellBenchmark;
-    app.settingsEnabled = !benchmark && !shellBenchmark;
+    app.readingStateEnabled = !benchmark && !shellBenchmark && !inspectUi;
+    app.settingsEnabled = !benchmark && !shellBenchmark && !inspectUi;
+    if (inspectUi && argc >= 4) {
+        app.settingsEnabled = true; app.settingsConfigured = true; app.settingsFile = argv[3];
+    }
     if (windowTest) { app.settingsEnabled = true; app.settingsFile = argv[2]; app.settingsConfigured = true; }
     if (dpiTest || keysTest || hcTest) app.benchmarkReport = argv[2];
     if (themeTest) { app.settingsFile = argv[2]; app.settingsConfigured = true; app.settingsEnabled = true; }
@@ -232,6 +235,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     else if (windowTest) app.RunWindowTest();
     else if (fitTest) { app.Load(argv[2]); SetTimer(window, 2, 30000, nullptr); }
     else if (updatesTest) app.RunUpdatesTest();
+    else if (inspectUi) { if (argc >= 3) app.OpenDocument(argv[2]); }
     else if (benchmark) { app.Load(argv[2]); SetTimer(window, 2, 30000, nullptr); }
     else if (argv && argc > 1) {
         // Diagnostic switches are not document paths; every other argument opens a tab.
@@ -240,11 +244,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (argument != L"--theme-dark" && argument != L"--force-highcontrast") app.OpenDocument(argument);
         }
     }
-    if (!benchmark && !shellBenchmark && app.tabs.empty()) {
+    if (!benchmark && !shellBenchmark && !inspectUi && app.tabs.empty()) {
         if (!app.RestoreUpdateReopenSession()) app.RestoreSession();
     }
     app.RefreshHomeRecents();
-    if (!benchmark && !shellBenchmark) app.StartUpdateCheck();
+    if (!benchmark && !shellBenchmark && !inspectUi) app.StartUpdateCheck();
     if (argv) LocalFree(argv);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

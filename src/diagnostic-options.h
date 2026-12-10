@@ -1,4 +1,5 @@
 // Diagnostic command-line options, included inside wWinMain.
+    bool inspectUi = argv && argc >= 2 && std::wstring(argv[1]) == L"--inspect-ui";
     bool navigationTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-navigation";
     bool textTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-text";
     bool destinationsTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-destinations";

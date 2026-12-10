@@ -201,6 +201,22 @@
         HWND options = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this));
         ok = ok && options != nullptr;
         if (options) {
+            auto accessibleToggle = [&](int id, long expectedRole) {
+                HWND control = GetDlgItem(options, id);
+                IAccessible* accessible = nullptr;
+                if (FAILED(AccessibleObjectFromWindow(control, static_cast<DWORD>(OBJID_CLIENT), IID_IAccessible, reinterpret_cast<void**>(&accessible)))) return false;
+                VARIANT self{}; self.vt = VT_I4; self.lVal = CHILDID_SELF;
+                VARIANT role{}, state{};
+                bool valid = SUCCEEDED(accessible->get_accRole(self, &role)) && role.vt == VT_I4 && role.lVal == expectedRole &&
+                    SUCCEEDED(accessible->get_accState(self, &state)) && state.vt == VT_I4 &&
+                    ((state.lVal & STATE_SYSTEM_CHECKED) != 0) == SettingChecked(options, id) &&
+                    ((state.lVal & STATE_SYSTEM_UNAVAILABLE) != 0) == (IsWindowEnabled(control) == FALSE);
+                VariantClear(&role); VariantClear(&state); accessible->Release(); return valid;
+            };
+            for (int id : {IDC_SETTINGS_RESTORE, IDC_SETTINGS_OUTLINE, IDC_SETTINGS_ASSOCIATE, IDC_SETTINGS_UPDATES, IDC_SETTINGS_AUTO_UPDATE})
+                ok = accessibleToggle(id, ROLE_SYSTEM_CHECKBUTTON) && ok;
+            for (int id : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK})
+                ok = accessibleToggle(id, ROLE_SYSTEM_RADIOBUTTON) && ok;
             if (!IsInstalledCopy()) ok = ok && !SettingChecked(options, IDC_SETTINGS_AUTO_UPDATE);
             std::wstring helpChecks;
             auto checkHelp = [&](bool value, const wchar_t* name) {
@@ -291,6 +307,9 @@
             for (int id : {IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK, IDC_SETTINGS_THEME_LIGHT}) {
                 SendMessageW(options, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), reinterpret_cast<LPARAM>(GetDlgItem(options, id)));
                 ok = ok && UiDark() == (id == IDC_SETTINGS_THEME_DARK);
+                for (int radio : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK})
+                    ok = accessibleToggle(radio, ROLE_SYSTEM_RADIOBUTTON) && ok;
+                ok = ok && SettingChecked(options, id);
             }
             SaveTestImage(benchmarkReport + L".options-light.bmp", options);
             SendMessageW(options, WM_COMMAND, MAKEWPARAM(IDC_SETTINGS_THEME_DARK, BN_CLICKED), 0);

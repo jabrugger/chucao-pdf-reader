@@ -246,6 +246,23 @@ LRESULT CALLBACK OutlineTreeProc(HWND window, UINT message, WPARAM wp, LPARAM lp
 
 LRESULT CALLBACK FlatButtonProc(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
     int id = GetDlgCtrlID(window);
+    auto buttonType = GetWindowLongPtrW(window, GWL_STYLE) & BS_TYPEMASK;
+    bool nativeToggle = buttonType == BS_CHECKBOX || buttonType == BS_RADIOBUTTON;
+    auto paintToggle = [&](HDC dc) {
+        DRAWITEMSTRUCT item{}; item.CtlType = ODT_BUTTON; item.CtlID = id; item.hwndItem = window; item.hDC = dc;
+        GetClientRect(window, &item.rcItem);
+        if (!IsWindowEnabled(window)) item.itemState |= ODS_DISABLED;
+        if (GetFocus() == window) item.itemState |= ODS_FOCUS;
+        if (SendMessageW(GetAncestor(window, GA_ROOT), WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) item.itemState |= ODS_NOFOCUSRECT;
+        if (SendMessageW(window, BM_GETSTATE, 0, 0) & BST_PUSHED) item.itemState |= ODS_SELECTED;
+        SendMessageW(GetParent(window), WM_DRAWITEM, id, reinterpret_cast<LPARAM>(&item));
+    };
+    if (nativeToggle && message == WM_PAINT) {
+        PAINTSTRUCT ps{}; HDC dc = BeginPaint(window, &ps); paintToggle(dc); EndPaint(window, &ps); return 0;
+    }
+    if (nativeToggle && message == WM_PRINTCLIENT) { paintToggle(reinterpret_cast<HDC>(wp)); return 0; }
+    if (nativeToggle && (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_UPDATEUISTATE))
+        InvalidateRect(window, nullptr, FALSE);
     bool link = id == IDC_SETTINGS_CHECK_NOW || id == IDC_SETTINGS_DEFAULTAPPS;
     if (link && message == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && IsWindowEnabled(window)) {
         SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE;
