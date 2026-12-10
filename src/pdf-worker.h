@@ -1,5 +1,6 @@
 #pragma once
 #include "pdf-job-queue.h"
+#include "pdf-source-process.h"
 // Background PDF worker thread and its result messages.
 // Internal fragment of main.cpp: include it only from there, after the Windows/PDFium headers.
 namespace {
@@ -34,6 +35,39 @@ class PdfWorker {
     PdfJobQueue jobs_;
     bool stopping_ = false;
     FPDF_DOCUMENT pdf_ = nullptr;
+    std::unique_ptr<PdfSourceProcess> source_;
+    std::wstring sourcePath_;
+    std::string sourcePassword_;
+    std::wstring sourceHelper_;
+    std::function<bool()> operationCancelled_;
+    bool IoCancelled() const {
+        return cancelled_ || document_ != wantedDocument_ || (operationCancelled_ && operationCancelled_());
+    }
+    void CloseSource() {
+        if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
+        source_.reset(); sourcePath_.clear();
+        if (!sourcePassword_.empty()) SecureZeroMemory(sourcePassword_.data(), sourcePassword_.size());
+        sourcePassword_.clear();
+    }
+    FPDF_DOCUMENT OpenSource() {
+        source_ = std::make_unique<PdfSourceProcess>(sourceHelper_);
+        source_->SetCancellation([this] { return IoCancelled(); });
+        if (!source_->Open(sourcePath_)) return nullptr;
+        // The public custom-file ABI is 32-bit on Windows. Preserve native support
+        // for larger files; their filesystem reads cannot use this cancellation path.
+        if (source_->Length() > std::numeric_limits<unsigned long>::max()) {
+            return FPDF_LoadDocument(Utf8(sourcePath_).c_str(), sourcePassword_.c_str());
+        }
+        auto access = source_->Access();
+        auto document = FPDF_LoadCustomDocument(&access, sourcePassword_.c_str());
+        source_->FinishMetadata(); return document;
+    }
+    void RefineDestination(PdfDestination& destination, int page = -1, int annotation = -1) {
+        if (!destination.AmbiguousCoordinate()) return;
+        unsigned int mask = 0;
+        if (source_ && source_->NullMask(page, annotation, destination.outlinePath, sourcePassword_, mask)) destination.ApplyNullMask(mask);
+        else destination.page = -1; // Do not silently reinterpret an unresolved null as zero.
+    }
     int rotation_ = 0;
     std::map<int, int> originalRotations_;
     FPDF_PAGE LoadPage(int index, bool original = false) {
@@ -53,6 +87,7 @@ class PdfWorker {
     std::atomic<unsigned long long> wantedDocument_{0};
     std::atomic<unsigned long long> searchRevision_{0};
     std::atomic<unsigned long long> thumbnailRevision_{0};
+    std::atomic<unsigned long long> navigationRevision_{0};
     std::atomic<bool> cancelled_{false};
     int searchPage_ = -1, searchIndex_ = -1;
     std::wstring lastQuery_, countedQuery_;
@@ -66,6 +101,7 @@ class PdfWorker {
     };
     void QueueCountPage(std::shared_ptr<CountRequest> scan) {
         QueueBackground([this, scan] {
+            operationCancelled_ = [this, scan] { return scan->revision != searchRevision_; };
             auto cancelled = [&] { return cancelled_ || !pdf_ || scan->document != wantedDocument_ || scan->revision != searchRevision_; };
             if (cancelled()) return;
             auto page = LoadPage(scan->page);
@@ -128,13 +164,24 @@ class PdfWorker {
                 if (stopping_ && jobs_.Empty()) break;
                 job = jobs_.Take();
             }
+            operationCancelled_ = {};
+            if (pdf_ && source_ && source_->Interrupted() && !IoCancelled()) {
+                // An aborted PDFium callback can poison parser caches. Recreate
+                // the document before the next operation; never reuse those caches.
+                FPDF_CloseDocument(pdf_); pdf_ = nullptr; source_.reset(); originalRotations_.clear();
+                pdf_ = OpenSource();
+                if (!pdf_ && !IoCancelled()) {
+                    auto result = std::make_unique<Result>(); result->message = L"No se pudo retomar la lectura del PDF."; Send(std::move(result));
+                }
+            }
             job();
+            operationCancelled_ = {};
         }
-        if (pdf_) FPDF_CloseDocument(pdf_);
+        CloseSource();
         FPDF_DestroyLibrary();
     }
 public:
-    explicit PdfWorker(HWND owner) : owner_(owner), thread_([this] { Run(); }) {}
+    explicit PdfWorker(HWND owner, std::wstring sourceHelper = {}) : owner_(owner), sourceHelper_(std::move(sourceHelper)), thread_([this] { Run(); }) {}
     ~PdfWorker() {
         cancelled_ = true;
         { std::lock_guard<std::mutex> lock(mutex_); stopping_ = true; }
@@ -148,13 +195,15 @@ public:
         Queue([this, path, password = std::move(password), document, suppliedPassword]() mutable {
             EraseSecretOnExit<wchar_t> wipePassword{password};
             if (cancelled_ || document != wantedDocument_) return;
-            if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
+            CloseSource();
             document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear(); countedQuery_.clear(); countedPages_.clear();
             auto encodedPassword = Utf8(password); EraseSecretOnExit<char> wipeEncoded{encodedPassword};
-            pdf_ = FPDF_LoadDocument(Utf8(path).c_str(), encodedPassword.c_str());
+            sourcePath_ = path; sourcePassword_ = encodedPassword;
+            pdf_ = OpenSource();
+            if (IoCancelled()) return;
             auto result = std::make_unique<Result>();
             if (!pdf_) {
-                auto error = FPDF_GetLastError();
+                auto error = source_ && source_->Error() ? FPDF_ERR_FILE : FPDF_GetLastError();
                 result->kind = error == FPDF_ERR_PASSWORD ? Result::Password : Result::Failure;
                 result->message = PdfOpenErrorMessage(error, suppliedPassword);
             } else {
@@ -170,7 +219,7 @@ public:
         wantedDocument_ = document; ++revision_; ++searchRevision_; CancelThumbnails();
         Queue([this, document] {
             if (cancelled_ || document != wantedDocument_) return;
-            if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
+            CloseSource();
             document_ = document; rotation_ = 0; originalRotations_.clear(); searchPage_ = searchIndex_ = -1; lastQuery_.clear(); countedQuery_.clear(); countedPages_.clear();
             auto result = std::make_unique<Result>(); result->kind = Result::Closed;
             Send(std::move(result));
@@ -203,27 +252,36 @@ public:
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
         });
     }
-    void FollowLink(int page, double x, double y, unsigned long long document, unsigned long long selection) {
-        Queue([this, page, x, y, document, selection] {
+    void FollowLink(int page, double x, double y, unsigned long long document, unsigned long long selection, DestinationViewport previous = {}) {
+        auto navigation = ++navigationRevision_;
+        Queue([this, page, x, y, document, selection, previous, navigation] {
+            operationCancelled_ = [this, navigation] { return navigation != navigationRevision_; };
+            if (IoCancelled()) return;
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::LinkFollowed; result->revision = selection;
-            result->linkTarget = ResolvePageLink(pdf_, page, x, y, [this](int index) { return LoadPage(index); });
-            if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
+            result->linkTarget = ResolvePageLink(pdf_, page, x, y, [this](int index) { return LoadPage(index); },
+                [this](PdfDestination& target, int source, int annotation) { RefineDestination(target, source, annotation); }, previous);
+            if (!IoCancelled()) Send(std::move(result));
         });
     }
-    void FollowDestination(PdfDestination destination, unsigned long long document, unsigned long long interaction) {
-        Queue([this, destination, document, interaction] {
+    void FollowDestination(PdfDestination destination, unsigned long long document, unsigned long long interaction, DestinationViewport previous = {}) {
+        auto navigation = ++navigationRevision_;
+        Queue([this, destination, document, interaction, previous, navigation]() mutable {
+            operationCancelled_ = [this, navigation] { return navigation != navigationRevision_; };
+            if (IoCancelled()) return;
             if (!pdf_ || document != document_ || document != wantedDocument_ || cancelled_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::OutlineFollowed; result->revision = interaction;
-            static_cast<DestinationLocation&>(result->linkTarget) = ResolveDestination(pdf_, destination, [this](int index) { return LoadPage(index); });
+            RefineDestination(destination);
+            static_cast<DestinationLocation&>(result->linkTarget) = ResolveDestination(pdf_, destination, [this](int index) { return LoadPage(index); }, previous);
             result->linkTarget.hit = true;
-            if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
+            if (!IoCancelled()) Send(std::move(result));
         });
     }
     unsigned long long Render(std::vector<int> requested, int viewportWidth, int viewportHeight, double zoom, ZoomMode mode, int gap,
         unsigned long long document, unsigned long long viewVersion) {
         auto revision = ++revision_;
         Queue([this, requested, viewportWidth, viewportHeight, zoom, mode, gap, revision, document, viewVersion] {
+          operationCancelled_ = [this, revision] { return revision != revision_; };
           for (int page : requested) {
             if (cancelled_ || !pdf_ || document != document_ || revision != revision_) return;
             LARGE_INTEGER start{}, end{}, frequency{};
@@ -285,6 +343,7 @@ public:
     unsigned long long StartThumbnailBatch() { CancelThumbnails(); return thumbnailRevision_; }
     void RenderThumbnail(int index, int maxWidth, int maxHeight, unsigned long long document, unsigned long long thumbRevision) {
         QueueBackground([this, index, maxWidth, maxHeight, document, thumbRevision] {
+            operationCancelled_ = [this, thumbRevision] { return thumbRevision != thumbnailRevision_; };
             if (cancelled_ || !pdf_ || document != document_ || document != wantedDocument_ || thumbRevision != thumbnailRevision_) return;
             FPDF_PAGE pdfPage = LoadPage(index);
             if (!pdfPage) return;
@@ -328,6 +387,7 @@ public:
     unsigned long long Search(std::wstring query, int page, unsigned long long document, bool backwards = false, SearchOptions options = {}) {
         auto searchRevision = ++searchRevision_;
         Queue([this, query, page, document, backwards, searchRevision, options] {
+            operationCancelled_ = [this, searchRevision] { return searchRevision != searchRevision_; };
             auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || searchRevision != searchRevision_; };
             if (cancelled() || document != document_ || query.empty()) return;
             auto result = std::make_unique<Result>(); result->kind = Result::Search;
@@ -362,6 +422,7 @@ public:
     void CountMatches(std::wstring query, SearchOptions options, unsigned long long document,
         unsigned long long revision, int selectedPage, int selectedIndex) {
         Queue([this, query, options, document, revision, selectedPage, selectedIndex] {
+            operationCancelled_ = [this, revision] { return revision != searchRevision_; };
             auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || revision != searchRevision_; };
             if (cancelled()) return;
             if (query == countedQuery_ && options.SameQueryOptions(countedOptions_) && !countedPages_.empty()) {
@@ -391,6 +452,7 @@ public:
     }
     void PageMatches(int index, std::wstring query, SearchOptions options, unsigned long long document, unsigned long long revision) {
         Queue([this, index, query, options, document, revision] {
+            operationCancelled_ = [this, revision] { return revision != searchRevision_; };
             auto cancelled = [&] { return cancelled_ || !pdf_ || document != wantedDocument_ || revision != searchRevision_; };
             if (cancelled()) return;
             auto result = std::make_unique<Result>(); result->kind = Result::SearchHighlights;

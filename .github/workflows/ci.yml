@@ -14,6 +14,9 @@ jobs:
       - name: Descargar PDFium (verificado por SHA-256)
         shell: powershell
         run: ./scripts/setup-pdfium.ps1
+      - name: Descargar QPDF (verificado por SHA-256)
+        shell: powershell
+        run: ./scripts/setup-qpdf.ps1
       - name: Compilar
         shell: cmd
         run: scripts\build.cmd

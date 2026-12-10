@@ -13,11 +13,13 @@ if (!$Version) {
 if ($Version -notmatch '^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.-]+)?$') { throw "Versión no válida: $Version" }
 $executable = [IO.Path]::Combine($root, 'build', 'Chucao.exe')
 $engine = [IO.Path]::Combine($root, 'build', 'pdfium.dll')
+$fileReader = Join-Path $root 'build/Chucao.FileReader.exe'
+$qpdfBin = Join-Path $root 'deps/qpdf/qpdf-12.4.3-msvc64/bin'
 if (!$SkipBuild) {
     & cmd.exe /c ([IO.Path]::Combine($PSScriptRoot, 'build.cmd'))
     if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación.' }
 }
-foreach ($file in @($executable, $engine)) {
+foreach ($file in @($executable, $engine, $fileReader, (Join-Path $qpdfBin 'qpdf30.dll'))) {
     if (![IO.File]::Exists($file)) { throw "Falta $file. Compilar o revisar scripts/setup-pdfium.ps1." }
 }
 $licenseRoot = [IO.Path]::Combine($root, 'deps', 'pdfium', 'licenses')
@@ -40,12 +42,17 @@ if ([IO.Directory]::Exists($folder)) { Remove-Item -LiteralPath $folder -Recurse
 [IO.Directory]::CreateDirectory($folder) | Out-Null
 Copy-Item -LiteralPath $executable -Destination $folder
 Copy-Item -LiteralPath $engine -Destination $folder
+Copy-Item -LiteralPath $fileReader -Destination $folder
+$qpdfFolder = Join-Path $folder 'qpdf'
+[IO.Directory]::CreateDirectory($qpdfFolder) | Out-Null
+Copy-Item -Path (Join-Path $qpdfBin '*.dll') -Destination $qpdfFolder
 Copy-Item -LiteralPath ([IO.Path]::Combine($root, 'LICENSE')) -Destination $folder
 Copy-Item -LiteralPath ([IO.Path]::Combine($root, 'THIRD-PARTY-NOTICES.md')) -Destination $folder
 $destinationLicenses = [IO.Path]::Combine($folder, 'licenses')
 [IO.Directory]::CreateDirectory($destinationLicenses) | Out-Null
 Copy-Item -Path ([IO.Path]::Combine($licenseRoot, '*')) -Destination $destinationLicenses
 Copy-Item -LiteralPath $engineLicense -Destination ([IO.Path]::Combine($destinationLicenses, 'pdfium-LICENSE.txt'))
+Copy-Item -LiteralPath (Join-Path $root 'licenses/qpdf') -Destination $destinationLicenses -Recurse
 $readme = @"
 Chucao PDF Reader $Version - portable Windows x64
 =================================================
@@ -56,8 +63,9 @@ Requisitos
 
 Inicio
   Ejecutar Chucao.exe. pdfium.dll debe permanecer en la misma carpeta: es el
-  motor que lee los PDF. No hay asociaciones de archivos, servicios ni claves
-  de registro.
+  motor que lee los PDF. Chucao.FileReader.exe y la carpeta qpdf deben permanecer
+  junto al lector: permiten cancelar lecturas lentas y resolver destinos del índice.
+  No hay asociaciones de archivos, servicios ni claves de registro.
 
 Funciones
   Abrir con Ctrl+O, arrastrar un PDF o pasar su ruta como argumento. El botón

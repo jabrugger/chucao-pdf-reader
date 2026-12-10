@@ -1,5 +1,6 @@
 #pragma once
 #include <fpdf_doc.h>
+#include <fpdf_annot.h>
 #include <functional>
 #include "pdf-coordinates.h"
 #include "web-links.h"
@@ -39,7 +40,8 @@ inline std::vector<PageLink> ReadPageLinks(FPDF_DOCUMENT pdf, FPDF_PAGE page, co
     return result;
 }
 inline LinkTarget ResolvePageLink(FPDF_DOCUMENT pdf, int source, double x, double y,
-    const std::function<FPDF_PAGE(int)>& loadPage = {}) {
+    const std::function<FPDF_PAGE(int)>& loadPage = {},
+    const std::function<void(PdfDestination&, int, int)>& refine = {}, const DestinationViewport& previous = {}) {
     LinkTarget result;
     if (source < 0 || source >= FPDF_GetPageCount(pdf) || !std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return result;
     auto page = loadPage ? loadPage(source) : FPDF_LoadPage(pdf, source); if (!page) return result;
@@ -49,7 +51,16 @@ inline LinkTarget ResolvePageLink(FPDF_DOCUMENT pdf, int source, double x, doubl
     if (link) result.webUrl = WebLinkUrl(pdf, link);
     auto destination = link ? InternalLinkDestination(pdf, link) : nullptr;
     auto target = ReadDestination(pdf, destination);
+    if (refine && target.AmbiguousCoordinate()) {
+        int count = std::min(65536, FPDFPage_GetAnnotCount(page));
+        for (int i = 0; i < count; ++i) {
+            auto annotation = FPDFPage_GetAnnot(page, i);
+            bool match = annotation && FPDFAnnot_GetLink(annotation) == link;
+            if (annotation) FPDFPage_CloseAnnot(annotation);
+            if (match) { refine(target, source, i); break; }
+        }
+    }
     FPDF_ClosePage(page);
-    static_cast<DestinationLocation&>(result) = ResolveDestination(pdf, target, loadPage);
+    static_cast<DestinationLocation&>(result) = ResolveDestination(pdf, target, loadPage, previous);
     return result;
 }

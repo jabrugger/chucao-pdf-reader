@@ -1304,7 +1304,7 @@ public:
         int index = static_cast<int>(item.lParam);
         if (index >= 0 && index < static_cast<int>(outline.entries.size()) && outline.entries[index].page >= 0) {
             pendingReadingState.reset(); ClearSelection();
-            worker->FollowDestination(outline.entries[index].destination, document, linkEpoch);
+            worker->FollowDestination(outline.entries[index].destination, document, linkEpoch, NavigationViewport());
         }
         else { status = L"Esta entrada no tiene un destino dentro del documento."; Redraw(); }
     }
@@ -1496,7 +1496,13 @@ public:
             pendingLinks.insert(point.page); worker->LoadLinks(point.page, document);
         }
     }
-    void ActivateLink(const TextPoint& point) { worker->FollowLink(point.page, point.x, point.y, document, linkEpoch); }
+    DestinationViewport NavigationViewport() const {
+        int anchorPage = layout.PageAt(scroll);
+        if (anchorPage < 0 || layout.Width(anchorPage) <= 0 || layout.Height(anchorPage) <= 0) return {};
+        return {anchorPage, (PageGap() - layout.Left(anchorPage, ViewWidth(), horizontal)) / static_cast<double>(layout.Width(anchorPage)),
+            (scroll + PageGap() - layout.Top(anchorPage)) / static_cast<double>(layout.Height(anchorPage))};
+    }
+    void ActivateLink(const TextPoint& point) { worker->FollowLink(point.page, point.x, point.y, document, linkEpoch, NavigationViewport()); }
     void OpenWebLink(const std::wstring& url) {
         if (!IsWebUrl(url)) return;
         // Diagnostics exercise dispatch without opening an external application.
@@ -2135,11 +2141,13 @@ public:
                     zoomMode = ZoomMode::Manual;
                 }
                 Reflow();
-                if (!target.preserveY)
+                // A retained axis still navigates to the target page. Use the old
+                // PDF coordinate transformed onto that page, not the old global scroll.
+                if (target.retainedPosition || !target.preserveY)
                     ScrollTo(layout.Top(target.page) + static_cast<std::int64_t>(target.y * layout.Height(target.page)) - PageGap());
                 // Whole-width modes center the page; rectangles and vertical fits anchor on their left edge.
                 bool centered = target.view == PDFDEST_VIEW_FIT || target.view == PDFDEST_VIEW_FITB || target.view == PDFDEST_VIEW_FITBH;
-                if (!target.preserveX)
+                if (target.retainedPosition || !target.preserveX)
                     ScrollHorizontal(static_cast<int>(layout.Left(target.page, ViewWidth()) +
                         (centered ? layout.Width(target.page) / 2.0 - ViewWidth() / 2.0 : target.x * layout.Width(target.page) - PageGap())));
                 PageStatus();

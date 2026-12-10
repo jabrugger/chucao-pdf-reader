@@ -1,6 +1,6 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-09.
+Actualizado: 2026-12-10.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
@@ -22,6 +22,13 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Validar consola, lector y paquete 0.2.21.
 - [x] Publicar 0.2.21 tras verificar CTest y GitHub Actions.
   Evidencia: [audit-0.2.21.md](audit-0.2.21.md).
+
+## Revisión de Neumotron — 2026-12-10
+
+- [x] Contrastar `c2a2d78` y `88282cc` con el SDK de PDFium y Win32.
+  No se incorporan: los nombres propuestos de PDFium no existen y `SetTimer`
+  ya reemplaza el temporizador con la misma ventana/ID. Evidencia:
+  [review-neumotron-2026-12-10.md](review-neumotron-2026-12-10.md).
 
 ## Rotación de lectura
 
@@ -281,12 +288,16 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
 - [x] Conservar la posición anterior cuando FitH, FitV, FitBH o FitBV no traen
   coordenada en el arreglo (`[página /FitH]`). Evidencia:
   [outline-navigation.md](outline-navigation.md).
-- [ ] Conservar la posición anterior cuando la coordenada es `null`
-  (`[página /FitH null]`, el caso habitual en la práctica): la API pública de PDFium
-  la informa como 0 y cae en el borde. Requiere otra vía de lectura del arreglo.
+- [x] Distinguir coordenadas `null` de cero mediante QPDF cargado bajo demanda.
+  Conservar la coordenada PDF anterior al visitar la página destino, incluidos
+  XYZ y rotaciones distintas. Casos con nombres, objetos comprimidos, cifrado
+  y enlaces/índice: `source-test`. Evidencia: [cancellable-source.md](cancellable-source.md).
 - [x] Mejorar accesibilidad y navegación por teclado: orden de tabulación, foco
   entre documento/índice/barra, F6, Espacio, +/−, Escape y nombres MSAA de los
   controles. Evidencia: [accessibility.md](accessibility.md).
+- [x] Conservar los roles nativos de checkbox/radio en Opciones y sus estados
+  marcado/deshabilitado sin cambiar la pintura. Verificación MSAA y prueba
+  de temas/ayudas correctas el 2026-12-10. Evidencia: [accessibility.md](accessibility.md).
 - [x] Paleta de alto contraste de Windows: se sustituye la paleta propia por los
   colores del sistema y se reevalúa ante cambios. Evidencia:
   [accessibility.md](accessibility.md).
@@ -470,7 +481,8 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
 
 - [x] Validar automáticamente el reescalado a 144 y 192 DPI de fuentes, botones,
   campos, alto de fila del árbol y capturas. Evidencia: [dpi.md](dpi.md).
-- [ ] Validar manualmente monitores reales a 125–200 %, arrastre entre monitores,
+- [ ] Sin hardware disponible: Jorge no tiene varios monitores (2026-12-09).
+  Validar manualmente monitores reales a 125–200 %, arrastre entre monitores,
   reinicio en un monitor secundario, escalas fraccionarias y alto contraste.
 
 - [ ] Revisar el icono en Explorer/barra de tareas y la bienvenida a distintos DPI.
@@ -481,8 +493,9 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
   tras autenticación y permisos de lector/propietario.
 - [ ] Validar manualmente el ingreso de contraseña, foco, teclado/IME y cancelación
   en la ventana visible, incluidos caracteres especiales.
-- [ ] Impresión física y virtual: rangos, orientación, tamaño, copias, cancelación
-  y errores de impresora/spooler.
+- [x] Impresión de uso normal: Jorge confirmó que funciona el 2026-12-09.
+- [ ] Casos adicionales de impresión: rangos, orientación, tamaño, copias,
+  cancelación y errores de impresora/spooler.
 - [ ] Seleccionar, copiar y pegar en otras aplicaciones, incluidos acentos y Unicode.
 - [ ] Validar manualmente doble/triple clic de selección con PDF reales (acentos,
   CJK, RTL, columnas) y pegar el resultado en otra aplicación.
@@ -542,8 +555,14 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
   externa; `first_compose_ms` no incluye DWM ni el barrido del monitor.
 - [ ] Comparar Chucao, SumatraPDF y KillerPDF como aplicaciones completas con un
   corpus reproducible, versiones, equipo y estado de caché documentados.
-- [ ] Investigar la cancelación o aislamiento de lecturas lentas: actualmente una
-  lectura de página/recurso puede bloquear el worker hasta que termine el I/O.
+- [x] Aislar las lecturas en un auxiliar sin interfaz y cancelar la espera local
+  al cambiar documento, render, búsqueda o miniaturas. Reiniciar el parser tras
+  una lectura abortada. Pruebas de apertura/recurso bloqueados, recuperación,
+  cambio y cierre: [cancellable-source.md](cancellable-source.md).
+- [ ] Extender la cancelación de recursos a PDF mayores de 4 GiB: el ABI público
+  de archivo personalizado de PDFium usa una longitud de 32 bits en Windows.
+  Estos documentos conservan la apertura nativa; un fixture disperso verifica
+  que abran y que el índice pueda resolver `null`.
 - [ ] Confirmar con mediciones controladas el efecto de la carga diferida de PDFium
   sobre la ventana vacía y la primera pintura.
 
@@ -559,8 +578,9 @@ lectura por bloques permanece fuera del visor hasta que haya evidencia favorable
 - [x] Preparar el instalador con Inno Setup 7, instalación por usuario, tarea
   opcional de asociación de PDF y opción equivalente en Opciones.
   Evidencia: [installer.md](installer.md).
-- [ ] Validar instalación, asociación, actualización y desinstalación en otra PC
-  antes de publicar el instalador.
+- [x] Uso/instalación y actualización en otra PC: Jorge confirmó que funciona
+  el 2026-12-09. Evidencia de usuario; no es una prueba ejecutada por el agente.
+- [ ] Confirmar por separado asociación/desinstalación y casos de error en otra PC.
 - [x] Definir la licencia del código propio: MIT en [LICENSE](../LICENSE).
 - [x] Revisar e incluir los avisos y licencias de PDFium y sus dependencias.
   Evidencia: [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) y `licenses/`

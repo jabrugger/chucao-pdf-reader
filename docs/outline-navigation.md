@@ -1,4 +1,4 @@
-# Navegación desde el índice — actualizado 2026-12-01
+# Navegación desde el índice — actualizado 2026-12-10
 
 Un clic o Enter en una entrada del índice lleva a su destino dentro del PDF.
 Los destinos XYZ respetan sus coordenadas, incluidas rotación y CropBox. El índice
@@ -17,8 +17,8 @@ marcador, de modo que distintos marcadores de la misma página pueden tener
 coordenadas diferentes. Solo al activar uno se carga la página elegida en el worker.
 
 Índice y enlaces internos comparten la conversión de coordenadas. Una coordenada
-XYZ omitida usa el borde superior/izquierdo visual de la página; coordenadas fuera
-de sus límites se acotan. El resultado se descarta si pertenece a otro documento
+XYZ omitida conserva la coordenada PDF anterior; las coordenadas fuera
+de los límites de la página destino se acotan. El resultado se descarta si pertenece a otro documento
 o si una interacción de navegación posterior lo dejó obsoleto. El salto no bloquea
 la interfaz mientras se carga la página destino.
 
@@ -49,13 +49,18 @@ La caja de contenido se obtiene con `FPDF_GetPageBoundingBox` al activar el dest
 si la página no informa una caja válida se usa la página completa. El rectángulo de
 FitR se acota a los límites de la página. Cuando FitH/FitBH omiten su coordenada
 superior, o FitV/FitBV su coordenada izquierda, el lector conserva el desplazamiento
-actual en ese eje en lugar de saltar al borde. El estado «omitida» se lee de
-`FPDFDest_GetView`, que informa el parámetro solo si está presente en el arreglo: una
-coordenada ausente queda sin resolver y conserva la posición. Un valor null no se
-distingue de un cero explícito (la API numérica lo informa como 0), así que ambos caen
-en el borde; solo la coordenada ausente conserva la posición. No se aplica el mismo
-tratamiento a XYZ, donde `FPDFDest_GetLocationInPage` sí informa qué campos se
-omitieron y la coordenada omitida usa el borde superior/izquierdo visual.
+actual en ese eje al visitar la página destino. PDFium distingue coordenadas
+ausentes pero informa `null` como cero en estos modos. Para resolver esa ambigüedad,
+el auxiliar carga QPDF solo al navegar, lee el arreglo original y conserva la
+diferencia entre cero y `null`. El marcador se identifica por su ruta de índices
+de hermanos; el enlace por el índice real de su anotación. Soporta destinos
+directos y con nombre, objetos comprimidos y documentos cifrados.
+
+XYZ conserva también las coordenadas omitidas que PDFium sí identifica. Se toma
+la posición de la vista en coordenadas PDF y se transforma sobre la página destino,
+incluidas rotaciones intrínsecas diferentes. No se conserva por error el scroll
+global de la página de origen. Si falla la inspección de un destino ambiguo se
+informa que no se pudo acceder, sin reinterpretar silenciosamente `null` como cero.
 
 ## Verificación
 
@@ -64,7 +69,8 @@ omitieron y la coordenada omitida usa el borde superior/izquierdo visual.
   destinos inválidos. Verifica FitR contra su rectángulo, FitB/FitBH/FitBV contra
   la caja de contenido y el zoom resultante de los cuatro modos. Verifica además
   que FitH/FitV/FitBH/FitBV sin coordenada marquen el eje a conservar y que un
-  cero explícito (y un null, indistinguible) no se traten como omitidos. Conserva
+  cero explícito no se trate como omitido. La prueba de bajo nivel documenta la
+  ambigüedad de PDFium antes de la corrección aplicada por el worker. Conserva
   las pruebas de límites, ciclos, cancelación, títulos Unicode y acciones inactivas.
 - `benchmark-open.ps1 -Outline`, con `outline.pdf` y `rotated-outline.pdf`:
   controles nativos del árbol, activación de una entrada y Enter, navegación asincrónica a XYZ
@@ -78,6 +84,10 @@ omitieron y la coordenada omitida usa el borde superior/izquierdo visual.
   las dimensiones resultantes, el zoom, regreso, entrada inactiva y reapertura.
   `outline-test.exe` verifica además los cálculos con un área conocida, los límites
   y los ejes a conservar de las coordenadas omitidas.
+- `source-test.exe`: integración completa con el worker, QPDF y el transporte
+  aislado. Distingue cero/null en cinco modos, índice anidado y enlaces, destinos
+  con nombre, objetos comprimidos y cifrado AES-256, rutas Unicode y rotaciones
+  diferentes. Evidencia: [cancellable-source.md](cancellable-source.md).
 
 El clic único y los accesos del panel integrado se verificaron con un fixture en
 la ventana visible. Pendiente manual: percepción de llegada en más documentos y

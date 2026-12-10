@@ -35,8 +35,8 @@ inline int OutlineEntryAt(const DocumentOutline& outline, const DocumentLayout& 
 // Called only by the PDFium worker. No page loading or external actions.
 inline DocumentOutline ReadOutline(FPDF_DOCUMENT pdf, const std::function<bool()>& cancelled) {
     DocumentOutline result;
-    struct Pending { FPDF_BOOKMARK bookmark; int parent, depth; };
-    std::vector<Pending> pending{{FPDFBookmark_GetFirstChild(pdf, nullptr), -1, 0}};
+    struct Pending { FPDF_BOOKMARK bookmark; int parent, depth; std::vector<unsigned int> path; };
+    std::vector<Pending> pending{{FPDFBookmark_GetFirstChild(pdf, nullptr), -1, 0, {0}}};
     std::set<FPDF_BOOKMARK> visited;
     while (!pending.empty() && !cancelled()) {
         auto item = pending.back(); pending.pop_back();
@@ -58,12 +58,15 @@ inline DocumentOutline ReadOutline(FPDF_DOCUMENT pdf, const std::function<bool()
             if (FPDFAction_GetType(action) == PDFACTION_GOTO) destination = FPDFAction_GetDest(pdf, action);
         } else destination = FPDFBookmark_GetDest(pdf, item.bookmark);
         auto target = ReadDestination(pdf, destination);
+        target.outlinePath = item.path;
         int page = target.page;
         int index = static_cast<int>(result.entries.size());
         result.entries.push_back({std::move(title), item.parent, page, target});
-        pending.push_back({FPDFBookmark_GetNextSibling(pdf, item.bookmark), item.parent, item.depth});
+        auto siblingPath = item.path; ++siblingPath.back();
+        pending.push_back({FPDFBookmark_GetNextSibling(pdf, item.bookmark), item.parent, item.depth, std::move(siblingPath)});
         auto child = FPDFBookmark_GetFirstChild(pdf, item.bookmark);
-        if (child && item.depth < 63) pending.push_back({child, index, item.depth + 1});
+        auto childPath = item.path; childPath.push_back(0);
+        if (child && item.depth < 63) pending.push_back({child, index, item.depth + 1, std::move(childPath)});
         else if (child) result.limited = true;
     }
     return result;

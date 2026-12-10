@@ -45,6 +45,30 @@ actualización del motor actualiza también esta lista. Revisar el contenido de
 `deps/pdfium/licenses` al cambiar de versión y ajustar la tabla si aparecen o
 desaparecen dependencias.
 
+## QPDF — inspección de destinos
+
+- Versión: 12.4.3, distribución oficial `qpdf-12.4.3-msvc64.zip` de
+  [qpdf/qpdf](https://github.com/qpdf/qpdf/releases/tag/v12.4.3).
+- Licencia: Apache 2.0; texto completo y avisos originales en
+  `licenses/qpdf/LICENSE.txt` y `licenses/qpdf/NOTICE.md`.
+- Uso: se carga en el proceso auxiliar, solo al navegar a un destino cuyo
+  parámetro cero puede representar `null`. No sustituye el renderizado de PDFium.
+- La distribución incluye bibliotecas de ejecución de Microsoft app-local en
+  `qpdf/`, sin modificaciones, procedentes del mismo paquete oficial. No hace
+  falta instalar un redistribuible en el sistema.
+- QPDF enlaza sus dependencias zlib, libjpeg-turbo y OpenSSL estáticamente.
+  Los avisos zlib y libjpeg-turbo están en `licenses/zlib.txt`,
+  `licenses/libjpeg_turbo.md` y `licenses/libjpeg_turbo.ijg`. OpenSSL 3 se
+  distribuye bajo Apache 2.0; véase `licenses/qpdf/LICENSE.txt` y
+  [la información oficial de licencias](https://openssl-library.org/source/license/).
+
+URL y SHA-256 del binario están fijados en `scripts/setup-qpdf.ps1`.
+El código fuente oficial de esta versión está disponible en
+[qpdf-12.4.3.tar.gz](https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3.tar.gz);
+de ese archivo, verificado con SHA-256
+`c65364f01a47bdbbe3347288fcb47974138192b780827ef815fc677429733563`,
+se obtuvieron los textos de licencia y avisos incluidos sin modificaciones.
+
 ## Marcas y arte
 
 El icono y la imagen de bienvenida fueron aportados por el usuario del proyecto.

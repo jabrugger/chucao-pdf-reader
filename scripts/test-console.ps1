@@ -10,7 +10,8 @@ $isolated = [IO.Path]::Combine($results, 'console-' + [Guid]::NewGuid().ToString
 $cases = @(
     @('update-test'), @('layout-test'), @('messages-test'), @('association-test'),
     @('reading-state-test', "$isolated/state"), @('recent-test', "$isolated/recent"),
-    @('preferences-test', "$isolated/preferences"), @('search-worker-test', "$isolated/search"), @('robustness-test', "$isolated/robust"),
+    @('preferences-test', "$isolated/preferences"), @('search-worker-test', "$isolated/search"),
+    @('source-test', "$isolated/source", "$root/deps/qpdf/qpdf-12.4.3-msvc64/bin/qpdf.exe"), @('robustness-test', "$isolated/robust"),
     @('outline-test', $results), @('links-test', $results),
     @('password-test', "$root/tests/fixtures/passwords")
 )

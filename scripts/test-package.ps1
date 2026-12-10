@@ -17,7 +17,7 @@ Expand-Archive -LiteralPath $Zip -DestinationPath $check
 $packaged = @(Get-ChildItem -Path $check -Directory | Select-Object -First 1)
 if ($packaged.Count -ne 1) { throw 'El paquete no contiene una carpeta raíz.' }
 $folder = $packaged[0].FullName
-foreach ($required in @('Chucao.exe', 'pdfium.dll', 'LEEME.txt', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
+foreach ($required in @('Chucao.exe', 'Chucao.FileReader.exe', 'pdfium.dll', 'qpdf\qpdf30.dll', 'qpdf\msvcp140.dll', 'qpdf\vcruntime140.dll', 'licenses\qpdf\LICENSE.txt', 'licenses\qpdf\NOTICE.md', 'LEEME.txt', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
         'licenses\pdfium.txt', 'licenses\pdfium-LICENSE.txt', 'licenses\icu.txt', 'licenses\zlib.txt')) {
     $path = [IO.Path]::Combine($folder, $required)
     if (![IO.File]::Exists($path)) { throw "Falta $required en el paquete." }
@@ -27,6 +27,10 @@ $sample = [IO.Path]::Combine($output, 'sample.pdf')
 if (![IO.File]::Exists($sample)) { & ([IO.Path]::Combine($PSScriptRoot, 'smoke-test.ps1')) }
 $report = [IO.Path]::Combine($output, 'package-open.json')
 $exe = [IO.Path]::Combine($folder, 'Chucao.exe')
+$sourceTest = Join-Path $root 'build/source-test.exe'
+$qpdfTool = Join-Path $root 'deps/qpdf/qpdf-12.4.3-msvc64/bin/qpdf.exe'
+& $sourceTest (Join-Path $output ('package-source-' + [Guid]::NewGuid().ToString('N'))) $qpdfTool (Join-Path $folder 'Chucao.FileReader.exe')
+if ($LASTEXITCODE -ne 0) { throw 'Falló la resolución de destinos con las dependencias empaquetadas.' }
 $process = Start-Process -FilePath $exe -ArgumentList @('--benchmark-open', ('"' + $sample + '"'), ('"' + $report + '"')) -WindowStyle Hidden -PassThru
 if (!$process.WaitForExit(35000)) {
     $process.Kill()

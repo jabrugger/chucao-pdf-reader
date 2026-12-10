@@ -20,6 +20,7 @@ Visual Studio 2017 de la PC original.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/setup-pdfium.ps1
+powershell -ExecutionPolicy Bypass -File scripts/setup-qpdf.ps1
 cmd /c scripts\build.cmd
 build\Chucao.exe
 ```
