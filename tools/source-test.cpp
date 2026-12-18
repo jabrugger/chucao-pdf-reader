@@ -99,7 +99,9 @@ int wmain(int argc, wchar_t** argv) {
             bool shouldBlock = armed && blocked && WaitForSingleObject(armed, 0) == WAIT_OBJECT_0 && WaitForSingleObject(blocked, 0) == WAIT_TIMEOUT &&
                 ((filename.find(L"-open") != std::wstring::npos && request.command == pdfsource::Open) ||
                  (filename.find(L"-read") != std::wstring::npos && request.command == pdfsource::Read) ||
-                 (filename.find(L"-metadata") != std::wstring::npos && request.command == pdfsource::Nulls));
+                 (filename.find(L"-metadata") != std::wstring::npos && request.command == pdfsource::Nulls) ||
+                 (filename.find(L"-largeopen") != std::wstring::npos && request.command == pdfsource::EngineOpen) ||
+                 (filename.find(L"-largerender") != std::wstring::npos && request.command == pdfsource::EngineRender));
             if (shouldBlock) { SetEvent(blocked); Sleep(30000); }
             if (armed) CloseHandle(armed); if (blocked) CloseHandle(blocked);
         });
@@ -160,29 +162,112 @@ int wmain(int argc, wchar_t** argv) {
         auto slowOpen = file((L"slow-" + std::to_wstring(GetCurrentProcessId()) + L"-open.pdf").c_str());
         auto slowRead = file((L"slow-" + std::to_wstring(GetCurrentProcessId()) + L"-read.pdf").c_str());
         auto normal = file(L"normal.pdf"); WritePdf(normal, "FitH", "null");
-        // The public FPDF_FILEACCESS length is 32-bit on Windows. A sparse
-        // fixture verifies that the native fallback still opens larger files.
+        // Build a sparse > 4 GiB PDF whose page content stream (obj 9) and xref
+        // table physically reside past offset 0x100000100 (> 4 GiB).
+        auto writeSparseOver4G = [&](const std::wstring& targetPath) -> bool {
+            std::string content = "0 0 100 100 re f\n";
+            std::vector<std::string> lowObjects{
+                "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
+                "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 9 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 9 0 R >>",
+                "<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 2 >>",
+                "<< /Title (parent) /Parent 5 0 R /First 7 0 R /Last 7 0 R /Count 1 >>",
+                "<< /Title (chapter) /Parent 6 0 R /A << /S /GoTo /D [4 0 R /FitH null] >> >>",
+                "<< /Type /Annot /Subtype /Link /Rect [50 650 150 750] /A << /S /GoTo /D [4 0 R /FitH null] >> >>"
+            };
+            std::string head = "%PDF-1.7\n";
+            std::vector<unsigned long long> offsets{0};
+            for (size_t i = 0; i < lowObjects.size(); ++i) {
+                offsets.push_back(head.size());
+                head += std::to_string(i + 1) + " 0 obj\n" + lowObjects[i] + "\nendobj\n";
+            }
+            HANDLE sparse = CreateFileW(targetPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            DWORD ignored = 0;
+            if (sparse == INVALID_HANDLE_VALUE || !DeviceIoControl(sparse, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &ignored, nullptr)) {
+                if (sparse != INVALID_HANDLE_VALUE) CloseHandle(sparse);
+                return false;
+            }
+            Check(WriteFile(sparse, head.data(), static_cast<DWORD>(head.size()), &ignored, nullptr) && ignored == head.size(), "write sparse head");
+            constexpr unsigned long long highBase = 0x100000100ull;
+            LARGE_INTEGER pos{}; pos.QuadPart = static_cast<LONGLONG>(highBase);
+            Check(SetFilePointerEx(sparse, pos, nullptr, FILE_BEGIN), "seek past 4 GiB");
+            std::string highObj = "9 0 obj\n<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "endstream\nendobj\n";
+            offsets.push_back(highBase);
+            unsigned long long xrefPos = highBase + highObj.size();
+            std::string tail = highObj + "xref\n0 " + std::to_string(offsets.size()) + "\n0000000000 65535 f \n";
+            for (size_t i = 1; i < offsets.size(); ++i) {
+                char line[32]{}; sprintf_s(line, "%010llu 00000 n \n", offsets[i]); tail += line;
+            }
+            tail += "trailer\n<< /Size " + std::to_string(offsets.size()) + " /Root 1 0 R >>\nstartxref\n" + std::to_string(xrefPos) + "\n%%EOF\n";
+            Check(WriteFile(sparse, tail.data(), static_cast<DWORD>(tail.size()), &ignored, nullptr) && ignored == tail.size(), "write sparse >4 GiB object and xref");
+            Check(SetEndOfFile(sparse), "finalize sparse >4 GiB fixture");
+            CloseHandle(sparse);
+            return true;
+        };
+        auto hasDarkPixels = [](const std::vector<unsigned char>& pixels) {
+            for (size_t i = 0; i + 3 < pixels.size(); i += 4)
+                if (pixels[i] < 128 && pixels[i + 1] < 128 && pixels[i + 2] < 128) return true;
+            return false;
+        };
         auto large = file(L"over-4g.pdf");
-        std::filesystem::copy_file(normal, large, std::filesystem::copy_options::overwrite_existing);
-        std::ifstream original(std::filesystem::path(normal), std::ios::binary);
-        std::string originalBytes((std::istreambuf_iterator<char>(original)), {});
-        auto startxref = originalBytes.rfind("startxref\n"); Check(startxref != std::string::npos, "large fixture xref");
-        std::string tail = originalBytes.substr(startxref);
-        HANDLE sparse = CreateFileW(large.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        DWORD ignored = 0;
-        if (sparse != INVALID_HANDLE_VALUE && DeviceIoControl(sparse, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &ignored, nullptr)) {
-            LARGE_INTEGER end{}; end.QuadPart = 0x100000100ll;
-            Check(SetFilePointerEx(sparse, end, nullptr, FILE_BEGIN) && SetEndOfFile(sparse), "extend sparse fixture");
-            Check(WriteFile(sparse, tail.data(), static_cast<DWORD>(tail.size()), &ignored, nullptr) && ignored == tail.size(), "sparse fixture trailer");
-            CloseHandle(sparse); sparse = INVALID_HANDLE_VALUE;
-            { PdfWorker largeWorker(window, normalHelper); largeWorker.Load(large, L"", 80); capture.Wait(Result::Opened, 80);
-              largeWorker.LoadOutline(80); auto outline = capture.Wait(Result::OutlineReady, 80);
-              largeWorker.FollowDestination(outline->outline.entries[1].destination, 80, 1, {0, .25, .375});
-              Check(capture.Wait(Result::OutlineFollowed, 80)->linkTarget.preserveY, "large-file metadata resolution");
-              largeWorker.Close(81); capture.Wait(Result::Closed, 81); }
+        auto slowLargeOpen = file((L"slow-" + std::to_wstring(GetCurrentProcessId()) + L"-largeopen.pdf").c_str());
+        auto slowLargeRender = file((L"slow-" + std::to_wstring(GetCurrentProcessId()) + L"-largerender.pdf").c_str());
+        if (writeSparseOver4G(large)) {
+            {
+                PdfWorker largeWorker(window, normalHelper);
+                largeWorker.Load(large, L"", 80); capture.Wait(Result::Opened, 80);
+                largeWorker.LoadOutline(80); auto outline = capture.Wait(Result::OutlineReady, 80);
+                largeWorker.FollowDestination(outline->outline.entries[1].destination, 80, 1, {0, .25, .375});
+                Check(capture.Wait(Result::OutlineFollowed, 80)->linkTarget.preserveY, "large-file metadata resolution");
+                largeWorker.Render({1}, 800, 800, 1, ZoomMode::Manual, 24, 80, 1);
+                auto rendered = capture.Wait(Result::Image, 80);
+                Check(!rendered->pixels.empty() && hasDarkPixels(rendered->pixels), "render page stream stored past 4 GiB offset");
+                largeWorker.Close(81); capture.Wait(Result::Closed, 81);
+            }
+            // Blocked open on > 4 GiB file: switch to another PDF quickly.
+            Check(writeSparseOver4G(slowLargeOpen), "sparse slowLargeOpen");
+            ResetEvent(blocked); SetEvent(armed);
+            {
+                PdfWorker largeSwitch(window, self);
+                largeSwitch.Load(slowLargeOpen, L"", 82);
+                Check(WaitForSingleObject(blocked, 5000) == WAIT_OBJECT_0, ">4 GiB open blocked before cancellation");
+                auto t0 = GetTickCount64();
+                largeSwitch.Load(normal, L"", 83); capture.Wait(Result::Opened, 83);
+                Check(GetTickCount64() - t0 < 2000, "switch PDF while >4 GiB open is blocked");
+                largeSwitch.Close(84); capture.Wait(Result::Closed, 84);
+            }
+            // Blocked render on > 4 GiB file: cancel, recover same document, preserve rotation.
+            Check(writeSparseOver4G(slowLargeRender), "sparse slowLargeRender");
+            ResetEvent(armed); ResetEvent(blocked);
+            {
+                PdfWorker largeRecover(window, self);
+                largeRecover.Load(slowLargeRender, L"", 85); capture.Wait(Result::Opened, 85);
+                largeRecover.SetRotation(1, 85);
+                SetEvent(armed);
+                largeRecover.Render({0}, 800, 800, 1, ZoomMode::Manual, 24, 85, 10);
+                Check(WaitForSingleObject(blocked, 5000) == WAIT_OBJECT_0, ">4 GiB render blocked");
+                auto t0 = GetTickCount64();
+                auto latest = largeRecover.Render({1}, 800, 800, 1, ZoomMode::Manual, 24, 85, 11);
+                auto image = capture.Wait(Result::Image, 85);
+                Check(GetTickCount64() - t0 < 2000 && image->page == 1 && image->revision == latest && hasDarkPixels(image->pixels), "recover >4 GiB engine after cancelled render");
+                Check(image->rotation == 1 && image->width == 800 && image->height == 600, "reading rotation survives >4 GiB recovery");
+                largeRecover.Close(86); capture.Wait(Result::Closed, 86);
+            }
+            // Shutdown while > 4 GiB open is blocked.
+            ResetEvent(blocked); SetEvent(armed);
+            {
+                auto largeShutdown = std::make_unique<PdfWorker>(window, self);
+                largeShutdown->Load(slowLargeOpen, L"", 87);
+                Check(WaitForSingleObject(blocked, 5000) == WAIT_OBJECT_0, ">4 GiB open blocked before shutdown");
+                auto t0 = GetTickCount64();
+                largeShutdown.reset();
+                Check(GetTickCount64() - t0 < 1000, "shutdown while >4 GiB open is blocked");
+            }
         } else std::puts("source: sparse >4 GiB fixture skipped (filesystem has no sparse support)");
-        if (sparse != INVALID_HANDLE_VALUE) CloseHandle(sparse);
         std::filesystem::remove(large);
+        std::filesystem::remove(slowLargeOpen);
+        std::filesystem::remove(slowLargeRender);
         std::filesystem::copy_file(normal, slowOpen, std::filesystem::copy_options::overwrite_existing);
         std::filesystem::copy_file(normal, slowRead, std::filesystem::copy_options::overwrite_existing);
         for (const auto& path : {slowOpen, slowRead}) {

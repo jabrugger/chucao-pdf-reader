@@ -1,4 +1,4 @@
-param([string]$Zip)
+﻿param([string]$Zip)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..'))
 $output = [IO.Path]::Combine($root, 'test-results')
@@ -22,6 +22,14 @@ foreach ($required in @('Chucao.exe', 'Chucao.FileReader.exe', 'pdfium.dll', 'qp
     $path = [IO.Path]::Combine($folder, $required)
     if (![IO.File]::Exists($path)) { throw "Falta $required en el paquete." }
     if ((Get-Item -LiteralPath $path).Length -eq 0) { throw "$required está vacío." }
+}
+$appInfo = [IO.File]::ReadAllText([IO.Path]::Combine($root, 'src', 'app-info.h'))
+$dateMatch = [Text.RegularExpressions.Regex]::Match($appInfo, '#define\s+CHUCAO_RELEASE_DATE\s+"([^"]+)"')
+if (!$dateMatch.Success) { throw 'No se pudo leer CHUCAO_RELEASE_DATE desde src/app-info.h.' }
+$expectedDate = $dateMatch.Groups[1].Value
+$leeme = [IO.File]::ReadAllText([IO.Path]::Combine($folder, 'LEEME.txt'))
+if (!$leeme.Contains("Fecha de release: $expectedDate")) {
+    throw "LEEME.txt no incluye la fecha de release esperada ($expectedDate)."
 }
 $sample = [IO.Path]::Combine($output, 'sample.pdf')
 if (![IO.File]::Exists($sample)) { & ([IO.Path]::Combine($PSScriptRoot, 'smoke-test.ps1')) }

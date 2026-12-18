@@ -15,23 +15,34 @@ crea:
 
 ```text
 dist/
-  Chucao-0.2.27-win-x64/
+  Chucao-0.2.28-win-x64/
     Chucao.exe
     pdfium.dll
     LEEME.txt
     LICENSE
     THIRD-PARTY-NOTICES.md
     licenses/…
-  Chucao-0.2.27-win-x64.zip
+  Chucao-0.2.28-win-x64.zip
 ```
 
 `Chucao.exe` lleva el manifiesto de Windows incrustado (Common Controls v6 y
 `asInvoker`), así que no necesita ningún `Chucao.exe.manifest` externo. El
 paquete y el instalador no lo copian; ver [instalador](installer.md).
 
-La carpeta `dist/` está excluida de Git. El nombre de la versión sale de
-`CHUCAO_VERSION_STRING`; recordar actualizar también `CHUCAO_VERSION_NUMBERS` y
-`CHUCAO_RELEASE_DATE`.
+La carpeta `dist/` está excluida de Git. Para preparar una nueva release usar:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/prepare-release.ps1 -Version X.Y.Z
+```
+
+Esto actualiza `CHUCAO_VERSION_STRING`, `CHUCAO_VERSION_NUMBERS` y
+`CHUCAO_RELEASE_DATE` (con la fecha actual en `America/Buenos_Aires`), además de
+`CMakeLists.txt` y la documentación. Al empaquetar una versión nueva aún sin tag
+Git, `scripts/package.ps1` comprueba que `CHUCAO_RELEASE_DATE` coincida con el día
+actual en `America/Buenos_Aires` para evitar reutilizar la fecha anterior; al
+recompilar una versión ya etiquetada, conserva su fecha de publicación original.
+La fecha se incluye en «Acerca de», en el bloque `VERSIONINFO` (`ReleaseDate`) y
+en `LEEME.txt`.
 
 Para reempaquetar una compilación existente sin recompilar:
 

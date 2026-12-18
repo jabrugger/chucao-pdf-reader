@@ -1,10 +1,22 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-10.
+Actualizado: 2026-12-18.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
 El contexto de las etapas está en [roadmap.md](roadmap.md).
+
+## Releases 0.2.28 — 2026-12-18
+
+- [x] Issue #3: fecha del día de publicación (`America/Buenos_Aires`) automatizada
+  en `scripts/prepare-release.ps1`, reflejada en «Acerca de», `VERSIONINFO`
+  (`ReleaseDate`) y `LEEME.txt`, y validada en `scripts/package.ps1` y
+  `scripts/test-package.ps1` sin alterar recompilaciones de versiones ya etiquetadas.
+- [x] Issue #4: lecturas cancelables para PDF mayores de 4 GiB mediante el motor
+  PDFium aislado en `Chucao.FileReader.exe` (`/DELAYLOAD:pdfium.dll`,
+  `src/pdf-large-engine.h`), con accesos de 64 bits sin truncar, recuperación
+  conservando rotación y cobertura con fixtures dispersos en `source-test.cpp`.
+  Evidencia: [cancellable-source.md](cancellable-source.md).
 
 ## Icono — 2026-12-09
 

@@ -70,6 +70,7 @@ BEGIN
             VALUE "FileVersion", CHUCAO_VERSION_STRING
             VALUE "ProductName", "Chucao PDF Reader"
             VALUE "ProductVersion", CHUCAO_VERSION_STRING
+            VALUE "ReleaseDate", CHUCAO_RELEASE_DATE
             VALUE "CompanyName", CHUCAO_AUTHOR
         END
     END

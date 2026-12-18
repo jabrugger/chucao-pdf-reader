@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test-package.ps1
 ```
 
-El primero compila y genera `dist/Chucao-0.2.27-win-x64.zip` con el ejecutable,
+El primero compila y genera `dist/Chucao-0.2.28-win-x64.zip` con el ejecutable,
 `pdfium.dll`, el LEEME, la licencia MIT y los avisos de PDFium y sus
 dependencias. El segundo descomprime el paquete, comprueba los archivos
 obligatorios y ejecuta el lector empaquetado contra un PDF sintético.
@@ -61,7 +61,7 @@ PDF opcional):
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
 
-Produce `dist/Chucao-0.2.22-setup.exe` y `dist/SHA256SUMS.txt` (que debe
+Produce `dist/Chucao-0.2.28-setup.exe` y `dist/SHA256SUMS.txt` (que debe
 subirse como asset en cada release de GitHub junto al `.exe` y al `.zip` para
 habilitar la descarga e instalación automática verificada). El instalador y el
 EXE **no están firmados**: Windows SmartScreen puede mostrar "Windows protegió

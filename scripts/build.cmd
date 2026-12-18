@@ -22,7 +22,7 @@ if not exist deps\qpdf\qpdf-12.4.3-msvc64\bin\qpdf30.dll (
 if not exist build\qpdf mkdir build\qpdf
 copy /y deps\qpdf\qpdf-12.4.3-msvc64\bin\*.dll build\qpdf\ >nul
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I deps\pdfium\include tools\file-reader.cpp /Fo:build\file-reader.obj /Fe:build\Chucao.FileReader.exe /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT shell32.lib
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I deps\pdfium\include tools\file-reader.cpp /Fo:build\file-reader.obj /Fe:build\Chucao.FileReader.exe /link /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT /DELAYLOAD:pdfium.dll /LIBPATH:deps\pdfium\lib pdfium.dll.lib delayimp.lib shell32.lib
 if errorlevel 1 exit /b 1
 rem The manifest is embedded through chucao.rc; drop any stale external copy.
 if exist build\Chucao.exe.manifest del /q build\Chucao.exe.manifest

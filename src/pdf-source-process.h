@@ -10,11 +10,17 @@
 #include <vector>
 #include <limits>
 #include "destination-null-reader.h"
+#include "pdf-large-engine.h"
 #pragma comment(lib, "bcrypt.lib")
 
 namespace pdfsource {
 constexpr DWORD BlockLimit = 1024 * 1024;
-enum : DWORD { Open = 1, Read = 2, Nulls = 3 };
+enum : DWORD {
+    Open = 1, Read = 2, Nulls = 3,
+    EngineOpen = 4, EngineRender = 5, EngineOutline = 6, EngineLinks = 7,
+    EngineFollowLink = 8, EngineFollowDest = 9, EngineSearch = 10,
+    EngineCountPage = 11, EnginePageMatches = 12, EngineTextGeometry = 13, EngineCopyText = 14
+};
 struct Request { DWORD command = 0, size = 0; unsigned long long offset = 0; int page = -1, selector = -1; };
 struct Reply { DWORD error = 0, size = 0; unsigned long long length = 0; };
 inline bool Transfer(HANDLE pipe, void* data, DWORD size, bool write) {
@@ -34,11 +40,13 @@ inline int Service(const wchar_t* pipeName, const std::function<void(const std::
     HANDLE file = INVALID_HANDLE_VALUE;
     std::wstring path;
     DestinationNullReader destinations;
+    pdflarge::EngineHost engine;
     Request request;
     while (Transfer(pipe, &request, sizeof(request), false)) {
         Reply reply;
         if (request.size > BlockLimit) break;
         std::vector<unsigned char> payload(request.size);
+        std::vector<unsigned char> response;
         if (request.command != Read && request.size && !Transfer(pipe, payload.data(), request.size, false)) break;
         if (request.command == Open) {
             if (file != INVALID_HANDLE_VALUE || !request.size || request.size % sizeof(wchar_t)) break;
@@ -70,9 +78,64 @@ inline int Service(const wchar_t* pipeName, const std::function<void(const std::
             if (!password.empty()) SecureZeroMemory(password.data(), password.size());
             SecureZeroMemory(payload.data(), payload.size());
             reply.error = ok ? 0 : ERROR_INVALID_DATA; reply.length = mask;
+        } else if (request.command >= EngineOpen && request.command <= EngineCopyText && file != INVALID_HANDLE_VALUE) {
+            if (beforeIo) beforeIo(path, request);
+            pdflarge::BinReader in(payload.data(), payload.size());
+            pdflarge::BinWriter out;
+            if (request.command == EngineOpen) {
+                std::string password;
+                if (!in.String(password)) break;
+                int pages = 0; bool copyAllowed = false, printAllowed = false; unsigned long fpdfError = 0;
+                bool ok = engine.Open(path, password, pages, copyAllowed, printAllowed, fpdfError);
+                if (!password.empty()) SecureZeroMemory(password.data(), password.size());
+                if (!payload.empty()) SecureZeroMemory(payload.data(), payload.size());
+                out.Pod(ok); out.Pod(pages); out.Pod(copyAllowed); out.Pod(printAllowed); out.Pod(fpdfError);
+            } else if (request.command == EngineRender) {
+                pdflarge::RenderParams p{};
+                if (!in.Pod(p)) break;
+                engine.Render(p, out);
+            } else if (request.command == EngineOutline) {
+                engine.Outline(out);
+            } else if (request.command == EngineLinks) {
+                int page = 0, rotation = 0;
+                if (!in.Pod(page) || !in.Pod(rotation)) break;
+                engine.Links(page, rotation, out);
+            } else if (request.command == EngineFollowLink) {
+                int page = 0, rotation = 0; double x = 0, y = 0; DestinationViewport prev{};
+                if (!in.Pod(page) || !in.Pod(x) || !in.Pod(y) || !in.Pod(rotation) || !in.Pod(prev)) break;
+                engine.FollowLink(page, x, y, rotation, prev, destinations, out);
+            } else if (request.command == EngineFollowDest) {
+                PdfDestination dest; int rotation = 0; DestinationViewport prev{};
+                if (!in.Dest(dest) || !in.Pod(rotation) || !in.Pod(prev)) break;
+                engine.FollowDest(std::move(dest), rotation, prev, destinations, out);
+            } else if (request.command == EngineSearch) {
+                std::wstring query; int page = 0, limit = -1, rotation = 0; bool backwards = false, continuing = false; SearchOptions opts{};
+                if (!in.WString(query) || !in.Pod(page) || !in.Pod(backwards) || !in.Pod(continuing) || !in.Pod(limit) || !in.Pod(rotation) || !in.Pod(opts)) break;
+                engine.Search(query, page, backwards, continuing, limit, rotation, opts, out);
+            } else if (request.command == EngineCountPage) {
+                int page = 0, selPage = 0, selIdx = 0, rotation = 0; std::wstring query; SearchOptions opts{};
+                if (!in.Pod(page) || !in.Pod(selPage) || !in.Pod(selIdx) || !in.Pod(rotation) || !in.WString(query) || !in.Pod(opts)) break;
+                engine.CountPage(page, selPage, selIdx, rotation, query, opts, out);
+            } else if (request.command == EnginePageMatches) {
+                int page = 0, rotation = 0; std::wstring query; SearchOptions opts{};
+                if (!in.Pod(page) || !in.Pod(rotation) || !in.WString(query) || !in.Pod(opts)) break;
+                engine.PageMatches(page, rotation, query, opts, out);
+            } else if (request.command == EngineTextGeometry) {
+                int page = 0, rotation = 0;
+                if (!in.Pod(page) || !in.Pod(rotation)) break;
+                engine.TextGeometry(page, rotation, out);
+            } else if (request.command == EngineCopyText) {
+                int fp = 0, fc = 0, lp = 0, lc = 0, rotation = 0;
+                if (!in.Pod(fp) || !in.Pod(fc) || !in.Pod(lp) || !in.Pod(lc) || !in.Pod(rotation)) break;
+                engine.CopyText(fp, fc, lp, lc, rotation, out);
+            }
+            if (out.data.size() > pdflarge::ReplyLimit) { reply.error = ERROR_NOT_ENOUGH_MEMORY; }
+            else { response = std::move(out.data); reply.size = static_cast<DWORD>(response.size()); }
         } else break;
         if (!Transfer(pipe, &reply, sizeof(reply), true)) break;
         if (request.command == Read && !reply.error && !Transfer(pipe, payload.data(), reply.size, true)) break;
+        if (request.command >= EngineOpen && request.command <= EngineCopyText && !reply.error && reply.size &&
+            !Transfer(pipe, response.data(), reply.size, true)) break;
     }
     if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     CloseHandle(pipe); return 0;
@@ -236,5 +299,30 @@ public:
         bool ok = Transfer(&request, sizeof(request), true) && Transfer(payload.data(), request.size, true) && Transfer(&reply, sizeof(reply), false);
         SecureZeroMemory(payload.data(), payload.size());
         mask = static_cast<unsigned int>(reply.length); return ok && !reply.error;
+    }
+    bool EngineCall(DWORD command, const std::vector<unsigned char>& payload, std::vector<unsigned char>& response) {
+        response.clear();
+        if (interrupted_ || (cancelled_ && cancelled_())) { interrupted_ = true; return false; }
+        if (payload.size() > pdfsource::BlockLimit) return false;
+        pdfsource::Request request; request.command = command; request.size = static_cast<DWORD>(payload.size());
+        pdfsource::Reply reply;
+        if (!Transfer(&request, sizeof(request), true)) return false;
+        if (request.size && !Transfer(const_cast<unsigned char*>(payload.data()), request.size, true)) return false;
+        if (!Transfer(&reply, sizeof(reply), false) || reply.error || reply.size > pdflarge::ReplyLimit) return false;
+        if (reply.size) {
+            response.resize(reply.size);
+            if (!Transfer(response.data(), reply.size, false)) { response.clear(); return false; }
+        }
+        return true;
+    }
+    bool EngineOpen(const std::string& password, int& pages, bool& copyAllowed, bool& printAllowed, unsigned long& fpdfError) {
+        pdflarge::BinWriter req; req.String(password);
+        std::vector<unsigned char> resp;
+        bool sent = EngineCall(pdfsource::EngineOpen, req.data, resp);
+        if (!req.data.empty()) SecureZeroMemory(req.data.data(), req.data.size());
+        if (!sent) return false;
+        pdflarge::BinReader in(resp.data(), resp.size());
+        bool ok = false;
+        return in.Pod(ok) && in.Pod(pages) && in.Pod(copyAllowed) && in.Pod(printAllowed) && in.Pod(fpdfError) && ok;
     }
 };

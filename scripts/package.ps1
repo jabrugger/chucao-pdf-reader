@@ -1,6 +1,7 @@
-param(
+﻿param(
     [string]$Version,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$AllowStaleDate
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..'))
@@ -11,6 +12,27 @@ if (!$Version) {
     $Version = $match.Groups[1].Value
 }
 if ($Version -notmatch '^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.-]+)?$') { throw "Versión no válida: $Version" }
+$dateMatch = [Text.RegularExpressions.Regex]::Match($info, '#define\s+CHUCAO_RELEASE_DATE\s+"([^"]+)"')
+if (!$dateMatch.Success) { throw 'No se pudo leer CHUCAO_RELEASE_DATE desde src/app-info.h.' }
+$ReleaseDate = $dateMatch.Groups[1].Value
+if ($ReleaseDate -notmatch '^(0[1-9]|[12][0-9]|3[01])/(0[1-9]|1[0-2])/[0-9]{4}$') {
+    throw "CHUCAO_RELEASE_DATE no tiene formato dd/MM/yyyy: $ReleaseDate"
+}
+if (!$AllowStaleDate) {
+    $existingTag = $null
+    try { $existingTag = (& git -C $root -c "safe.directory=$root" tag -l "v$Version" 2>$null | Select-Object -First 1) } catch {}
+    if (!$existingTag) {
+        try {
+            $tz = [TimeZoneInfo]::FindSystemTimeZoneById('Argentina Standard Time')
+            $todayBa = [TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz).ToString('dd/MM/yyyy', [Globalization.CultureInfo]::InvariantCulture)
+        } catch {
+            $todayBa = [DateTime]::UtcNow.AddHours(-3).ToString('dd/MM/yyyy', [Globalization.CultureInfo]::InvariantCulture)
+        }
+        if ($ReleaseDate -ne $todayBa) {
+            throw "CHUCAO_RELEASE_DATE ($ReleaseDate) no coincide con la fecha actual en America/Buenos_Aires ($todayBa) para la nueva versión $Version. Ejecutar scripts/prepare-release.ps1 -Version $Version (o usar -AllowStaleDate para compilaciones locales)."
+        }
+    }
+}
 $executable = [IO.Path]::Combine($root, 'build', 'Chucao.exe')
 $engine = [IO.Path]::Combine($root, 'build', 'pdfium.dll')
 $fileReader = Join-Path $root 'build/Chucao.FileReader.exe'
@@ -55,6 +77,7 @@ Copy-Item -LiteralPath $engineLicense -Destination ([IO.Path]::Combine($destinat
 Copy-Item -LiteralPath (Join-Path $root 'licenses/qpdf') -Destination $destinationLicenses -Recurse
 $readme = @"
 Chucao PDF Reader $Version - portable Windows x64
+Fecha de release: $ReleaseDate
 =================================================
 
 Requisitos

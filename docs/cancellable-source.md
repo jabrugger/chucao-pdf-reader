@@ -68,10 +68,13 @@ El auxiliar mínimo evita cargar las dependencias gráficas de la aplicación.
 QPDF no interviene en la primera página.
 
 El descriptor público `FPDF_FILEACCESS` usa `unsigned long`, de 32 bits en Windows.
-Para archivos mayores de 4 GiB se conserva `FPDF_LoadDocument`: la apertura y
-lectura nativa de sus recursos no tienen esta cancelación. La inspección de destinos
-sí usa el auxiliar. Extender ese caso requiere otro mecanismo de PDFium o aislar
-también su ejecución; permanece registrado en TODO.
+Para archivos mayores de 4 GiB, el auxiliar `Chucao.FileReader.exe` carga
+`pdfium.dll` bajo demanda (`/DELAYLOAD:pdfium.dll`, sin coste para PDF menores
+de 4 GiB) y ejecuta `FPDF_LoadDocument` y las operaciones del motor dentro del
+propio proceso aislado (`src/pdf-large-engine.h`). Así se mantienen accesos de
+64 bits sin cargar el archivo completo en RAM y la misma cancelación por tubería
+y Job Object al cambiar de documento, cerrar o sustituir un render, conservando
+la rotación tras la recuperación.
 
 QPDF y sus bibliotecas se descargan con SHA-256 fijado en `setup-qpdf.ps1`. El
 paquete incluye el auxiliar, las DLL bajo `qpdf/` y los avisos de licencia.
