@@ -103,6 +103,11 @@ public:
     HWND homeList = nullptr;
     HWND statusBar = nullptr;
     std::wstring announcedStatus;
+    // Why the current document is not open; shown in place of the home screen.
+    std::wstring openFailureTitle, openFailure;
+    // Short-lived message over the document, for problems the user must not miss.
+    std::wstring notice;
+    bool noticeWarning = false;
     bool restoreLastSession = false, sessionWrites = true;
     int sessionTest = 0, sessionStep = 0, sessionChecks = 0;
     std::wstring sessionTestA, sessionTestB;
@@ -121,7 +126,7 @@ public:
     int fitStep = 0;
     bool tabsTest = false;
     bool windowTest = false;
-    bool tabsTestFailed = false;
+    bool tabsTestFailed = false, tabsRetried = false;
     std::wstring tabsTestA, tabsTestB, tabsTestProtected, tabsTestMissing;
     int tabsStep = 0, tabsChecks = 0, tabsPrompts = 0, tabsClosed = 0;
     ReadingState tabsExpectedA, tabsExpectedB;
@@ -247,6 +252,21 @@ public:
                 FillRect(dc, &underline, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             }
             if ((item.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) DrawFocusRect(dc, &bounds);
+            RestoreDC(dc, saved); return;
+        }
+        if (item.CtlID == RetryOpen || item.CtlID == CloseFailed) {
+            HDC dc = item.hDC; RECT bounds = item.rcItem;
+            int saved = SaveDC(dc);
+            SetDCBrushColor(dc, UiTheme().canvas);
+            FillRect(dc, &bounds, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            bool hovered = GetPropW(item.hwndItem, L"ChucaoHover") != nullptr;
+            bool focused = (item.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS;
+            InflateRect(&bounds, -1, -1); // Keeps the whole outline inside the control.
+            UiRoundRect(dc, bounds, hovered ? UiTheme().hover : UiTheme().bar, focused || hovered || item.CtlID == RetryOpen ? UiTheme().accent : UiTheme().line, D(10));
+            SelectObject(dc, item.CtlID == RetryOpen ? strongFont : font);
+            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, UiTheme().ink);
+            DrawTextW(dc, item.CtlID == RetryOpen ? L"Reintentar" : L"Cerrar pestaña", -1, &bounds, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (focused) { InflateRect(&bounds, -D(4), -D(4)); DrawFocusRect(dc, &bounds); }
             RestoreDC(dc, saved); return;
         }
         if (item.CtlID == ForgetHistory) {
@@ -1024,12 +1044,13 @@ public:
     }
     int HomeListTop() const { return ContentTop() + D(16) + HomeImageSize() + D(78); }
     void ArrangeHome() {
+        ArrangeOpenFailure();
         if (!homeList) return;
         RECT rc{}; GetClientRect(window, &rc);
         int width = std::min(D(660), std::max(D(100), static_cast<int>(rc.right) - D(48)));
         MoveWindow(homeList, (rc.right - width) / 2, HomeListTop(), width, std::max(D(56), static_cast<int>(rc.bottom) - D(50) - HomeListTop()), FALSE);
         SendMessageW(homeList, LB_SETITEMHEIGHT, 0, D(56)); SendMessageW(homeList, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-        bool visible = !pages && !openingDocument && !recentEntries.empty();
+        bool visible = !pages && !openingDocument && !ShowsOpenFailure() && !recentEntries.empty();
         ShowWindow(homeList, visible ? SW_SHOWNA : SW_HIDE);
         if (HWND clear = GetDlgItem(window, ForgetHistory)) {
             MoveWindow(clear, (rc.right + width) / 2 - D(128), HomeListTop() - D(30), D(112), D(30), FALSE);
@@ -1334,7 +1355,7 @@ public:
             pendingReadingState.reset(); ClearSelection();
             worker->FollowDestination(outline.entries[index].destination, document, linkEpoch, NavigationViewport());
         }
-        else { status = L"Esta entrada no tiene un destino dentro del documento."; Redraw(); }
+        else Notify(L"Esta entrada no tiene un destino dentro del documento.");
     }
     void ActivateOutlineItem(HTREEITEM item) {
         if (item) {
@@ -1364,6 +1385,13 @@ public:
 
 
 
+    // Problems that need attention: the status line alone is easy to miss, and it is
+    // hidden in full screen. It still gets the text, for screen readers.
+    void Notify(const std::wstring& message, bool warning = true) {
+        status = notice = message; noticeWarning = warning;
+        SetTimer(window, 12, 8000, nullptr); Redraw();
+    }
+    void DismissNotice() { KillTimer(window, 12); notice.clear(); Redraw(); }
     // Screen readers follow the status line through a real control: changing its
     // text raises an accessibility event only when the message actually changed.
     void SyncStatus() {
@@ -1389,7 +1417,7 @@ public:
     bool ClearReadingHistory(bool confirm = true, HWND owner = nullptr) {
         if (!readingStateWrites || !ConfigureReadingState() || (!confirm && !recentTest)) return false;
         if (confirm && MessageBoxW(owner ? owner : window, L"¿Olvidar la lista de recientes y las posiciones guardadas?", L"Historial de Chucao", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return false;
-        if (!ReadingStateStore(readingStateFile).Clear()) { status = L"No se pudo guardar el cambio del historial. Se conserva el archivo anterior."; Redraw(); return false; }
+        if (!ReadingStateStore(readingStateFile).Clear()) { Notify(L"No se pudo guardar el cambio del historial. Se conserva el archivo anterior."); return false; }
         recentEntries.clear(); suppressCurrentState = true; pendingReadingState.reset();
         for (auto& tab : tabs) tab.reading.reset();
         if (settingsEnabled && sessionWrites) { auto file = SessionFile(); if (!file.empty()) SessionStore(file).Write({}); }
@@ -1470,12 +1498,40 @@ public:
         for (const auto& tab : tabs) if (SameTab(tab.path, path) && tab.reading && tab.reading->pages == pages) return tab.reading;
         return {};
     }
-    std::wstring TabRetryHint() const {
-        return activeTab >= 0 && activeTab < static_cast<int>(tabs.size()) && SameTab(tabs[activeTab].path, path) ?
-            L" · Clic en la pestaña para reintentar." : L"";
+    bool PathHasTab() const {
+        return activeTab >= 0 && activeTab < static_cast<int>(tabs.size()) && SameTab(tabs[activeTab].path, path);
+    }
+    bool ShowsOpenFailure() const { return !pages && !openingDocument && !openFailure.empty(); }
+    void ShowOpenFailure(const std::wstring& title, const std::wstring& reason) {
+        openingDocument = false; openFailureTitle = title; openFailure = reason;
+        status = TabTitle(path) + L": " + reason;
+        ArrangeHome(); Redraw();
+        // Enter retries, unless the user is already doing something else.
+        if (GetFocus() == window) SetFocus(GetDlgItem(window, RetryOpen));
     }
     void CancelPasswordOpen() {
-        openingDocument = false; status = L"Apertura cancelada." + TabRetryHint(); ArrangeHome(); Redraw();
+        ShowOpenFailure(L"Apertura cancelada", L"El documento está protegido y hace falta su contraseña para verlo.");
+    }
+    RECT OpenFailureRect() const {
+        RECT rc{}; GetClientRect(window, &rc);
+        int top = ContentTop(), bottom = static_cast<int>(rc.bottom) - FooterPixels();
+        int width = std::min(D(560), static_cast<int>(rc.right) - D(48)), height = D(224);
+        int y = std::max(top, top + (bottom - top - height) / 2);
+        return {(rc.right - width) / 2, y, (rc.right + width) / 2, y + height};
+    }
+    void ArrangeOpenFailure() {
+        HWND retry = GetDlgItem(window, RetryOpen), close = GetDlgItem(window, CloseFailed);
+        if (!retry || !close) return;
+        bool visible = ShowsOpenFailure(), closable = visible && PathHasTab();
+        RECT card = OpenFailureRect();
+        int width = D(140), gap = D(12), y = card.bottom - D(50);
+        int x = (card.left + card.right - width * (closable ? 2 : 1) - (closable ? gap : 0)) / 2;
+        MoveWindow(retry, x, y, width, D(36), FALSE);
+        MoveWindow(close, x + width + gap, y, width, D(36), FALSE);
+        HWND focus = GetFocus();
+        if ((focus == retry && !visible) || (focus == close && !closable)) SetFocus(window);
+        ShowWindow(retry, visible ? SW_SHOWNA : SW_HIDE); ShowWindow(close, closable ? SW_SHOWNA : SW_HIDE);
+        InvalidateRect(retry, nullptr, FALSE); InvalidateRect(close, nullptr, FALSE);
     }
     bool PointOnPage(int x, int y, TextPoint& point, bool clamp = false) {
         if (!pages || (!clamp && (x < ViewLeft() || x >= ViewLeft() + ViewWidth() || y < ContentTop() || y >= ContentTop() + ViewHeight()))) return false;
@@ -1538,8 +1594,8 @@ public:
         INT_PTR result = 0;
         if (linksTest) { ++webOpenAttempts; result = 33; }
         else if (benchmarkReport.empty()) result = reinterpret_cast<INT_PTR>(ShellExecuteW(window, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
-        status = result > 32 ? L"Enlace enviado al navegador." : L"No se pudo abrir el navegador para este enlace.";
-        Redraw();
+        if (result > 32) { status = L"Enlace enviado al navegador."; Redraw(); }
+        else Notify(L"No se pudo abrir el navegador para este enlace.");
     }
     void BackFromLink() {
         ++linkEpoch;
@@ -1657,27 +1713,27 @@ public:
     }
     void CopySelection() {
         if (!selected) return;
-        if (!canCopy) { status = L"El documento no permite copiar texto con esta contraseña."; Redraw(); return; }
+        if (!canCopy) { Notify(L"El documento no permite copiar texto con esta contraseña."); return; }
         Endpoint first, last;
         if (!SelectionRange(first, last)) {
             if (!pendingText.empty()) { copyWhenReady = true; status = L"Preparando texto…"; }
-            else status = L"No hay texto seleccionable en esta zona.";
+            else Notify(L"No hay texto seleccionable en esta zona.");
             Redraw(); return;
         }
         copyWhenReady = false;
         worker->CopyText(first.page, first.character, last.page, last.character, document, selectionRevision);
     }
     void SetClipboardText(const std::wstring& value) {
-        if (value.empty()) { status = L"La selección no contiene texto."; Redraw(); return; }
+        if (value.empty()) { Notify(L"La selección no contiene texto."); return; }
         size_t bytes = (value.size() + 1) * sizeof(wchar_t);
         HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
         void* destination = memory ? GlobalLock(memory) : nullptr;
-        if (!destination) { if (memory) GlobalFree(memory); status = L"No hay memoria para copiar el texto."; Redraw(); return; }
+        if (!destination) { if (memory) GlobalFree(memory); Notify(L"No hay memoria para copiar el texto."); return; }
         memcpy(destination, value.c_str(), bytes); GlobalUnlock(memory);
-        if (!OpenClipboard(window)) { GlobalFree(memory); status = L"El portapapeles está ocupado. Intentá copiar otra vez."; }
+        if (!OpenClipboard(window)) { GlobalFree(memory); Notify(L"El portapapeles está ocupado. Intentá copiar otra vez."); }
         else {
             if (EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory)) { memory = nullptr; status = L"Texto copiado."; }
-            else status = L"No se pudo copiar el texto.";
+            else Notify(L"No se pudo copiar el texto.");
             CloseClipboard(); if (memory) GlobalFree(memory);
         }
         Redraw();
@@ -1818,7 +1874,7 @@ public:
     }
     void ResetDocument(const std::wstring& file) {
         EndPageEdit(false);
-        RememberTabView(); openingDocument = false; loadingFailed = false;
+        RememberTabView(); openingDocument = false; loadingFailed = false; openFailure.clear();
         SaveReadingState(); viewReady = false; pendingReadingState.reset();
         outlinePinned = outlinePeek = false; outlineAutoShow = autoShowOutline; KillTimer(window, 7);
         suppressCurrentState = false;
@@ -1840,7 +1896,7 @@ public:
         homeActive = false;
         if (!worker) worker = std::make_unique<PdfWorker>(window);
         if (!retry) ResetDocument(file);
-        openingDocument = true; status = L"Abriendo documento…"; ArrangeHome(); Redraw(); worker->Load(path, password, document, retry);
+        openingDocument = true; openFailure.clear(); status = L"Abriendo documento…"; ArrangeHome(); Redraw(); worker->Load(path, password, document, retry);
     }
     void OpenDocument(const std::wstring& file) {
         if (file.empty()) return;
@@ -2008,8 +2064,8 @@ public:
     }
     void PrintFile() {
         if (!pages) return;
-        if (printing) { status = L"Todavía se está imprimiendo «" + printingName + L"»."; Redraw(); return; }
-        if (!canPrint) { status = L"El documento no permite imprimir con esta contraseña."; Redraw(); return; }
+        if (printing) { Notify(L"Todavía se está imprimiendo «" + printingName + L"»."); return; }
+        if (!canPrint) { Notify(L"El documento no permite imprimir con esta contraseña."); return; }
         PRINTDLGW pd{}; pd.lStructSize = sizeof(pd); pd.hwndOwner = window;
         pd.Flags = PD_RETURNDC | PD_NOSELECTION | PD_USEDEVMODECOPIESANDCOLLATE;
         pd.nMinPage = 1; pd.nMaxPage = static_cast<WORD>(std::min(pages, 65535));
@@ -2078,6 +2134,8 @@ public:
         }
         if (id == OpenMenu) { ChooseFile(); return; }
         if (id == ForgetHistory) { ClearReadingHistory(); return; }
+        if (id == RetryOpen) { if (ShowsOpenFailure()) { auto file = path; SetFocus(window); Load(file); } return; }
+        if (id == CloseFailed) { if (ShowsOpenFailure() && PathHasTab()) { SetFocus(window); CloseTab(activeTab); } return; }
         pendingReadingState.reset();
         ++linkEpoch;
         if (id >= ZoomPresetBase && id < ZoomPresetBase + 6) {
@@ -2140,8 +2198,8 @@ public:
         if (result->kind == Result::Printed) {
             // Printing goes on while another tab is open: always report how it ended.
             printing = false;
-            status = result->document == document || printingName.empty() ? result->message : printingName + L": " + result->message;
-            Redraw();
+            Notify(result->document == document || printingName.empty() ? result->message : printingName + L": " + result->message,
+                result->message != std::wstring(PrintedMessage));
             if (passwordTest && passwordStage == 10) {
                 if (result->message != L"El documento no permite imprimir con esta contraseña.") BenchmarkResult(false);
                 else { ++passwordChecks; passwordStage = 11; BenchmarkResult(true); }
@@ -2234,12 +2292,11 @@ public:
                     ScrollHorizontal(static_cast<int>(layout.Left(target.page, ViewWidth()) +
                         (centered ? layout.Width(target.page) / 2.0 - ViewWidth() / 2.0 : target.x * layout.Width(target.page) - PageGap())), true);
                 PageStatus();
-            } else if (!result->message.empty()) { status = result->message; Redraw(); }
+            } else if (!result->message.empty()) Notify(result->message);
             else if (!result->linkTarget.webUrl.empty()) OpenWebLink(result->linkTarget.webUrl);
             else if (result->linkTarget.hit) {
-                status = result->kind == Result::OutlineFollowed ? L"No se pudo acceder al destino de esta entrada del índice." :
-                    L"Este enlace no es compatible. Se admiten destinos internos y direcciones HTTP/HTTPS.";
-                Redraw();
+                Notify(result->kind == Result::OutlineFollowed ? L"No se pudo acceder al destino de esta entrada del índice." :
+                    L"Este enlace no es compatible. Se admiten destinos internos y direcciones HTTP/HTTPS.");
             }
             if (result->kind == Result::OutlineFollowed) CheckOutlineNavigation(result->linkTarget);
             else CheckLinks(Result::LinkFollowed, result->linkTarget);
@@ -2405,11 +2462,14 @@ public:
                 if (!result->text.empty() || result->message != L"El documento no permite copiar texto con esta contraseña.") { BenchmarkResult(false); break; }
                 ++passwordChecks;
                 PrintFile();
-                if (printing || status != L"El documento no permite imprimir con esta contraseña.") { BenchmarkResult(false); break; }
+                if (printing || status != L"El documento no permite imprimir con esta contraseña." || notice != status) { BenchmarkResult(false); break; }
+                SaveTestImage(benchmarkReport + L".notice.bmp", window);
+                { HDC dc = GetDC(window); RECT box = NoticeRect(dc); ReleaseDC(window, dc);
+                  if (!NoticeClick(box.left + 1, box.top + 1) || !notice.empty()) { BenchmarkResult(false); break; } }
                 ++passwordChecks; passwordStage = 10; worker->PrintDocument(nullptr, 0, 0, document); break;
             }
             if (textTest) { if (!result->message.empty()) BenchmarkResult(false); else CheckText(Result::Copied, result->text); break; }
-            if (!result->message.empty()) { status = result->message; Redraw(); }
+            if (!result->message.empty()) Notify(result->message);
             else SetClipboardText(result->text);
             break;
         case Result::Detail:
@@ -2429,12 +2489,8 @@ public:
             openingDocument = false;
             // A damaged page says nothing about the rest of the document.
             if (result->revision) failedPages.insert(result->page); else loadingFailed = true;
-            ArrangeHome();
-            auto slash = path.find_last_of(L"\\/");
-            auto name = path.substr(slash == std::wstring::npos ? 0 : slash + 1);
-            status = name.empty() ? result->message : name + L": " + result->message;
-            if (!pages) status += TabRetryHint();
-            Redraw();
+            if (pages) { status = TabTitle(path) + L": " + result->message; Redraw(); }
+            else ShowOpenFailure(L"No se pudo abrir el documento", result->message);
             if (tabsTest) CheckTabsFailure();
             else if (recentTest && recentStep == 2 && path == recentMissing) {
                 RefreshHomeRecents();
@@ -2635,6 +2691,61 @@ public:
         RECT nameRect{card.left + D(18), card.top + D(94), card.right - D(18), card.top + D(122)};
         DrawTextW(dc, name.c_str(), -1, &nameRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
+    void DrawWarningSign(HDC dc, int centerX, int top, int size) {
+        Gdiplus::Graphics graphics(dc);
+        if (graphics.GetLastStatus() != Gdiplus::Ok) return;
+        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        auto color = UiDraw::Color(UsingHighContrast() ? UiTheme().accent : UiDark() ? RGB(245, 179, 66) : RGB(180, 95, 6));
+        float s = static_cast<float>(size), x = static_cast<float>(centerX), y = static_cast<float>(top), width = std::max(1.6f, s / 13);
+        Gdiplus::Pen pen(color, width); pen.SetLineJoin(Gdiplus::LineJoinRound);
+        Gdiplus::PointF corners[] = {{x, y + s * .08f}, {x + s * .48f, y + s * .9f}, {x - s * .48f, y + s * .9f}};
+        graphics.DrawPolygon(&pen, corners, 3);
+        pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+        graphics.DrawLine(&pen, x, y + s * .38f, x, y + s * .6f);
+        Gdiplus::SolidBrush dot(color); graphics.FillEllipse(&dot, x - width * .65f, y + s * .71f, width * 1.3f, width * 1.3f);
+    }
+    void DrawOpenFailure(HDC dc) {
+        RECT card = OpenFailureRect();
+        UiRoundRect(dc, card, UiTheme().canvas, UiTheme().line, D(16));
+        DrawWarningSign(dc, (card.left + card.right) / 2, card.top + D(16), D(38));
+        SetBkMode(dc, TRANSPARENT);
+        int left = card.left + D(24), right = card.right - D(24);
+        SelectObject(dc, strongFont); SetTextColor(dc, UiTheme().ink);
+        RECT title{left, card.top + D(62), right, card.top + D(86)};
+        DrawTextW(dc, openFailureTitle.c_str(), -1, &title, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(dc, font);
+        RECT reason{left, card.top + D(90), right, card.top + D(130)};
+        DrawTextW(dc, openFailure.c_str(), -1, &reason, DT_CENTER | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SetTextColor(dc, UiTheme().muted);
+        RECT file{left, card.top + D(134), right, card.top + D(158)};
+        DrawTextW(dc, path.c_str(), -1, &file, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+    }
+    // Empty when there is nothing to show. The text wraps, so its height varies.
+    RECT NoticeRect(HDC dc, RECT* textArea = nullptr) const {
+        if (notice.empty()) return {};
+        int available = std::min(D(620), ViewWidth() - D(32)), icon = noticeWarning ? D(30) : 0;
+        RECT text{0, 0, std::max(D(60), available - D(32) - icon), 0};
+        auto old = SelectObject(dc, font);
+        DrawTextW(dc, notice.c_str(), -1, &text, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        SelectObject(dc, old);
+        int width = text.right + D(32) + icon, height = text.bottom + D(24);
+        int left = ViewLeft() + (ViewWidth() - width) / 2, top = ContentTop() + D(12);
+        if (textArea) *textArea = {left + D(16) + icon, top + D(12), left + width - D(16), top + height - D(12)};
+        return {left, top, left + width, top + height};
+    }
+    bool NoticeClick(int x, int y) {
+        if (notice.empty()) return false;
+        HDC dc = GetDC(window); RECT box = NoticeRect(dc); ReleaseDC(window, dc);
+        if (!PtInRect(&box, {x, y})) return false;
+        DismissNotice(); return true;
+    }
+    void DrawNotice(HDC dc) {
+        RECT text{}, box = NoticeRect(dc, &text);
+        UiRoundRect(dc, box, UiTheme().bar, UiTheme().accent, D(10));
+        if (noticeWarning) DrawWarningSign(dc, box.left + D(26), (box.top + box.bottom - D(20)) / 2, D(20));
+        SelectObject(dc, font); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, UiTheme().ink);
+        DrawTextW(dc, notice.c_str(), -1, &text, DT_WORDBREAK | DT_NOPREFIX);
+    }
     void Draw(HDC target, RECT rc, RECT dirty) {
         int surfaceWidth = std::max<LONG>(1, rc.right), surfaceHeight = std::max<LONG>(1, rc.bottom);
         if (!backBitmap || backWidth != surfaceWidth || backHeight != surfaceHeight) {
@@ -2706,7 +2817,7 @@ public:
                 }
             }
             SelectClipRgn(dc, nullptr);
-        } else if (loading) {
+        } else if (loading || ShowsOpenFailure()) {
             RECT empty{0, ContentTop(), rc.right, rc.bottom - FooterPixels()};
             SetDCBrushColor(dc, UiTheme().bar); FillRect(dc, &empty, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         } else if (!pages) {
@@ -2758,6 +2869,8 @@ public:
             }
         }
         if (loading) DrawLoading(dc);
+        else if (ShowsOpenFailure()) DrawOpenFailure(dc);
+        if (!notice.empty()) DrawNotice(dc);
         if (!fullscreen) {
         HPEN separator = CreatePen(PS_SOLID, 1, UiTheme().line); auto oldPen = SelectObject(dc, separator);
         MoveToEx(dc, 0, BarPixels() - 1, nullptr); LineTo(dc, rc.right, BarPixels() - 1);

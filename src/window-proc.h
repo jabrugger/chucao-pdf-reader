@@ -37,6 +37,12 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetWindowTheme(clearHistory, L"", L"");
         SetWindowSubclass(clearHistory, IconButtonProc, 1, 0);
         SetAccessibleName(clearHistory, L"Borrar historial de PDF recientes");
+        for (int id : {RetryOpen, CloseFailed}) {
+            HWND button = CreateWindowW(L"BUTTON", id == RetryOpen ? L"Reintentar" : L"Cerrar pestaña", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW,
+                0, 0, 1, 1, window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+            SetWindowTheme(button, L"", L"");
+            SetWindowSubclass(button, IconButtonProc, 1, 0);
+        }
         app->IconButton(window, OutlineRail, L"Desplegar el índice");
         app->outlineWindow = CreateWindowExW(WS_EX_CONTROLPARENT, L"ChucaoOutline", L"Contenido del documento", WS_CHILD | WS_CLIPCHILDREN,
             0, app->ContentTop(), app->D(260), app->D(500), window, nullptr, GetModuleHandleW(nullptr), app);
@@ -139,6 +145,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONDOWN: {
         int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
+        if (app->NoticeClick(x, y)) return 0;
         if (app->TabClick(x, y)) return 0;
         if (app->PageFieldClick(x, y)) return 0;
         if (app->ZoomFieldClick(x, y)) return 0;
@@ -228,6 +235,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         else if (wp == 6) app->CheckReadingState();
         else if (wp == 3) app->CheckNavigation();
         else if (wp == 5) app->TickLoading();
+        else if (wp == 12) app->DismissNotice();
         else if (wp == 2) { KillTimer(window, 2); app->BenchmarkResult(false); }
         else { KillTimer(window, 1); app->Render(); }
         return 0;

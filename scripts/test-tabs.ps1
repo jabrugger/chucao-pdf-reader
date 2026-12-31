@@ -15,7 +15,7 @@ $process = Start-Process -FilePath ([IO.Path]::Combine($root, 'build', $Executab
 if (!$process.WaitForExit(35000)) { $process.Kill(); $process.WaitForExit(); throw 'La prueba de pestañas excedió 35 segundos.' }
 if (![IO.File]::Exists($report)) { throw "No se generó informe de pestañas; exit=$($process.ExitCode)." }
 $result = [IO.File]::ReadAllText($report) | ConvertFrom-Json
-if (!$result.success -or $result.tabs_step -ne 18 -or $result.tabs_checks -lt 27 -or $result.tabs_closed -ne 2 -or $result.tabs_password_prompts -ne 3) {
+if (!$result.success -or $result.tabs_step -ne 18 -or $result.tabs_checks -lt 32 -or $result.tabs_closed -ne 2 -or $result.tabs_password_prompts -ne 3) {
     throw "Falló la prueba de pestañas: etapa=$($result.tabs_step), comprobaciones=$($result.tabs_checks). Informe: $report"
 }
 $result

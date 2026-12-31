@@ -1019,10 +1019,18 @@
 
     void CheckTabsFailure() {
         if (!TabsCheck((tabsStep == 8 || tabsStep == 9) && !openingDocument && !pages && tabs.size() == 2 && SameTab(path, tabsTestMissing))) return;
+        auto shown = [&](int id) { return (GetWindowLongPtrW(GetDlgItem(window, id), GWL_STYLE) & WS_VISIBLE) != 0; };
+        // The reason takes the place of the recent files, with a way out.
+        if (!TabsCheck(ShowsOpenFailure() && shown(RetryOpen) && shown(CloseFailed) && !shown(HomeList) &&
+            status.find(openFailure) != std::wstring::npos)) return;
         if (tabsStep == 8) {
+            SaveTestImage(benchmarkReport + L".failure.bmp", window);
             auto generation = document; tabsStep = 9; OpenDocument(tabsTestMissing);
             if (document <= generation || tabs.size() != 2) BenchmarkResult(false);
-        } else { tabsStep = 10; CloseTab(activeTab); }
+        } else if (!tabsRetried) {
+            auto generation = document; tabsRetried = true; Command(RetryOpen);
+            if (document <= generation || !openingDocument || ShowsOpenFailure() || shown(RetryOpen)) BenchmarkResult(false);
+        } else { tabsStep = 10; Command(CloseFailed); TabsCheck(!shown(RetryOpen) && !shown(CloseFailed)); }
     }
 
     void CheckTabsPassword(const std::wstring& prompt) {
@@ -1036,7 +1044,7 @@
         if (!TabsCheck(script.verified && accepted == (tabsStep != 11))) return;
         if (!accepted) {
             CancelPasswordOpen();
-            if (!TabsCheck(!openingDocument && !pages && tabs.size() == 2)) return;
+            if (!TabsCheck(!openingDocument && !pages && tabs.size() == 2 && ShowsOpenFailure())) return;
             tabsStep = 12; OpenDocument(tabsTestProtected);
         } else {
             tabsStep = tabsStep == 12 ? 13 : 17; Load(path, password, true);
