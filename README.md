@@ -64,7 +64,7 @@ Chucao desde este repositorio. Ver [distribución](docs/distribution.md),
 ## Uso del prototipo
 
 El icono de información de la esquina superior derecha o F1 abre **Acerca de**, con versión,
-autor, contacto, fecha de release y un enlace al repositorio de GitHub.
+autor, contacto, fecha de release y un enlace a la [página de Chucao](https://ideaworks.com.ar/software/chucao/).
 
 El lector recuerda la página, el zoom, la orientación y la posición al cerrar o cambiar de PDF.
 El estado es local a cada PC y se guarda en

@@ -26,7 +26,7 @@ BEGIN
     LTEXT "", IDC_ABOUT_AUTHOR, 150, 48, 316, 12
     LTEXT "", IDC_ABOUT_EMAIL, 150, 62, 316, 12
     LTEXT "", IDC_ABOUT_RELEASE, 150, 80, 316, 12
-    CONTROL "<a href=""https://github.com/jabrugger/chucao-pdf-reader"">github.com/jabrugger/chucao-pdf-reader</a>", IDC_ABOUT_REPOSITORY, "SysLink", WS_TABSTOP, 150, 99, 316, 18
+    CONTROL "<a href=""https://ideaworks.com.ar/software/chucao/"">ideaworks.com.ar/software/chucao</a>", IDC_ABOUT_WEBSITE, "SysLink", WS_TABSTOP, 150, 99, 316, 18
     LTEXT "Atajos de teclado", IDC_ABOUT_HOTKEYS_LABEL, 12, 132, 200, 12
     CONTROL "", IDC_ABOUT_HOTKEYS, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP | WS_VSCROLL, 12, 148, 456, 160
 END

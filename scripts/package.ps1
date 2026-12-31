@@ -119,6 +119,9 @@ Licencias
   Código propio: MIT (LICENSE).
   PDFium y sus dependencias: ver THIRD-PARTY-NOTICES.md y la carpeta licenses.
 
+Página de Chucao
+  https://ideaworks.com.ar/software/chucao/
+
 Código fuente
   https://github.com/jabrugger/chucao-pdf-reader
 
