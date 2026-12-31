@@ -62,7 +62,9 @@ void Check(bool value, const char* message) { if (!value) throw std::runtime_err
 }
 #include "../src/pdf-worker.h"
 namespace {
+// Prints where the time goes and, on a timeout, what the worker had done so far.
 struct Capture {
+    ULONGLONG started = GetTickCount64();
     std::deque<std::unique_ptr<Result>> results;
     std::vector<Result::Kind> order;
     void Pump() { MSG msg{}; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg); }
@@ -71,11 +73,19 @@ struct Capture {
         do {
             Pump();
             for (auto it = results.begin(); it != results.end(); ++it) if ((*it)->kind == kind && (*it)->document == document) {
-                auto result = std::move(*it); results.erase(it); return result;
+                auto result = std::move(*it); results.erase(it);
+                std::printf("  %llu ms: kind %d, document %llu, page %d, %d printed\n", GetTickCount64() - started,
+                    static_cast<int>(kind), document, result->page, endedPages.load());
+                std::fflush(stdout);
+                return result;
             }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);
         } while (GetTickCount64() < deadline);
-        throw std::runtime_error("worker result timeout");
+        std::string detail = "timeout waiting for kind " + std::to_string(kind) + " of document " + std::to_string(document) +
+            " with " + std::to_string(endedPages) + " pages printed; unread results:";
+        for (const auto& result : results) detail += " [kind " + std::to_string(result->kind) + ", document " +
+            std::to_string(result->document) + ", page " + std::to_string(result->page) + ": " + Utf8(result->message) + "]";
+        throw std::runtime_error(detail);
     }
     void Clear() { Pump(); results.clear(); order.clear(); }
 };

@@ -43,12 +43,15 @@ jobs:
           ./scripts/setup-qpdf.ps1
           ./scripts/setup-innosetup.ps1
       - name: Compilar
+        id: build
         shell: cmd
         run: scripts\build.cmd
       - name: Pruebas de consola
         shell: powershell
         run: ./scripts/test-console.ps1
       - name: Pruebas de interfaz
+        # Aunque falle la consola: así una ejecución muestra todos los problemas.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: powershell
         run: ./scripts/test-reader.ps1
       - name: Empaquetar
