@@ -336,7 +336,7 @@ LRESULT CALLBACK IconButtonProc(HWND window, UINT message, WPARAM wp, LPARAM lp,
     // Owner-drawn buttons still get a classic 3D highlight from the button
     // class. Remove the non-client inset and paint the whole control ourselves.
     int id = GetDlgCtrlID(window);
-    if (message == WM_SETCURSOR && (id == ForgetHistory || id == NavigationModeCmd || id == ThumbnailsCmd)) {
+    if (message == WM_SETCURSOR && (id == ForgetHistory || id == RetryOpen || id == CloseFailed || id == NavigationModeCmd || id == ThumbnailsCmd)) {
         SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE;
     }
     if (message == WM_NCCALCSIZE) return 0;

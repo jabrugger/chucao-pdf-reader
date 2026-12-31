@@ -284,6 +284,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             if (!edit && alt && msg.wParam == VK_HOME) { app.ShowHome(); continue; }
             if (!edit && alt && msg.wParam == VK_LEFT) { app.BackFromLink(); continue; }
             if (msg.wParam == VK_ESCAPE && app.searchVisible && focused != app.outlineFilter) { app.HideSearch(); continue; }
+            if (msg.wParam == VK_RETURN && app.ShowsOpenFailure() &&
+                (focused == GetDlgItem(window, RetryOpen) || focused == GetDlgItem(window, CloseFailed))) {
+                app.Command(GetDlgCtrlID(focused)); continue;
+            }
             if (msg.wParam == VK_RETURN && focused == app.homeList) {
                 int selected = static_cast<int>(SendMessageW(app.homeList, LB_GETCURSEL, 0, 0));
                 if (selected >= 0) app.Command(RecentBase + selected); continue;

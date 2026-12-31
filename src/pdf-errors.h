@@ -3,7 +3,7 @@
 #include <string>
 
 // User-facing text for engine failures. Keep messages short, factual and
-// actionable: the status bar has a single line and never shows engine details.
+// actionable: they never show engine details.
 inline std::wstring PdfOpenErrorMessage(unsigned long error, bool suppliedPassword) {
     switch (error) {
     case FPDF_ERR_PASSWORD:
@@ -21,6 +21,8 @@ inline std::wstring PdfOpenErrorMessage(unsigned long error, bool suppliedPasswo
         return L"No se pudo abrir el PDF. Puede estar bloqueado por otra aplicación o no ser compatible.";
     }
 }
+
+inline constexpr wchar_t PrintedMessage[] = L"Documento enviado a la impresora.";
 
 enum class PageFailure { Read, Dimensions, Render, Memory };
 

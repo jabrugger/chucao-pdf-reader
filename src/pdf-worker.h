@@ -365,7 +365,7 @@ class PdfWorker {
     }
     void FinishPrintedDocument(PrintJob& job, bool ok) {
         if (ok) { job.started = false; ok = EndDoc(job.dc) > 0; }
-        FinishPrint(job, ok ? L"Documento enviado a la impresora." : PrintFailureText());
+        FinishPrint(job, ok ? PrintedMessage : PrintFailureText());
     }
     void QueuePrintPage(std::shared_ptr<PrintJob> job) {
         QueueBackground([this, job] {
