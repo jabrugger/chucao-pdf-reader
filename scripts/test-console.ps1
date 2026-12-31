@@ -1,7 +1,8 @@
-param([string]$ToolDirectory)
+﻿param([string]$ToolDirectory)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..'))
 if (!$ToolDirectory) { $ToolDirectory = [IO.Path]::Combine($root, 'build') }
+. "$PSScriptRoot/dependency-tools.ps1"
 & "$PSScriptRoot/smoke-test.ps1" -ToolDirectory $ToolDirectory
 if ($LASTEXITCODE -ne 0) { throw 'Falló smoke-test.' }
 $results = [IO.Path]::Combine($root, 'test-results')
@@ -12,7 +13,7 @@ $cases = @(
     @('reading-state-test', "$isolated/state"), @('recent-test', "$isolated/recent"),
     @('preferences-test', "$isolated/preferences"), @('search-worker-test', "$isolated/search"),
     @('worker-test', "$isolated/worker"),
-    @('source-test', "$isolated/source", "$root/deps/qpdf/qpdf-12.4.3-msvc64/bin/qpdf.exe"), @('robustness-test', "$isolated/robust"),
+    @('source-test', "$isolated/source", (Join-Path (Get-QpdfFolder) 'qpdf.exe')), @('robustness-test', "$isolated/robust"),
     @('outline-test', $results), @('links-test', $results),
     @('password-test', "$root/tests/fixtures/passwords")
 )

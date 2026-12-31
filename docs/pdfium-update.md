@@ -1,7 +1,7 @@
 # Actualizar PDFium
 
-Chucao no versiona binarios del motor. `scripts/setup-pdfium.ps1` descarga una
-versión fijada desde [`bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries),
+Chucao no versiona binarios del motor. `scripts/setup-pdfium.ps1` descarga la
+versión fijada en `scripts/dependencies.json` desde [`bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries),
 comprueba su SHA-256 y extrae `deps/pdfium`. La compilación enlaza contra
 `deps/pdfium/lib/pdfium.dll.lib` y copia `pdfium.dll` junto al ejecutable.
 
@@ -9,25 +9,27 @@ comprueba su SHA-256 y extrae `deps/pdfium`. La compilación enlaza contra
 
 | Dato | Valor |
 | --- | --- |
-| Versión | `chromium/8152` |
+| Versión | `chromium/8193` (30/11/2026, base de Chrome 160) |
 | Plataforma | Windows x64, sin V8 |
-| Archivo | `deps/pdfium-win-x64-8152.tgz` |
-| URL | `https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8152/pdfium-win-x64.tgz` |
-| SHA-256 | `cee2b0e9990bc67c0721774932961b9dbf2766046c10eec925acd4cfba6fdfe3` |
+| Archivo | `deps/pdfium-win-x64-8193.tgz` |
+| URL | `https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-win-x64.tgz` |
+| SHA-256 | `7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f` |
 
 ## Procedimiento
 
 1. Elegir una versión pública de `pdfium-binaries`. Preferir una que indique la
-   revisión de Chromium y que se haya estabilizado; evitar builds de un día.
-2. Descargar manualmente `pdfium-win-x64.tgz` y calcular su SHA-256:
+   revisión de Chromium y que se haya estabilizado; evitar builds de un día. Un
+   buen candidato es la última anterior a la rama de una versión de Chrome.
+2. Ver las versiones publicadas, sus fechas y sus SHA-256:
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 pdfium-win-x64.tgz
+   powershell -ExecutionPolicy Bypass -File scripts/check-dependencies.ps1
    ```
 
-3. Actualizar en `scripts/setup-pdfium.ps1` el nombre del archivo, la versión de
-   la URL y el hash esperado. No se acepta un hash comodín.
-4. Borrar `deps/pdfium` y el archivo `.tgz` anterior para no reutilizar restos.
+3. Actualizar versión, URL y SHA-256 en `scripts/dependencies.json`. No se acepta
+   un hash comodín.
+4. Comparar `deps/pdfium/include` con la versión nueva: `setup-pdfium.ps1` reemplaza
+   la carpeta completa.
 5. Ejecutar:
 
    ```powershell
@@ -69,6 +71,6 @@ comprueba su SHA-256 y extrae `deps/pdfium`. La compilación enlaza contra
 
 ## Reversión
 
-Si la versión nueva falla, restaurar la URL y el SHA-256 anteriores en
-`scripts/setup-pdfium.ps1`, borrar `deps/pdfium` y repetir la instalación y la
+Si la versión nueva falla, restaurar la versión, la URL y el SHA-256 anteriores
+en `scripts/dependencies.json` y repetir la instalación y la
 compilación. Los binarios no se recuperan de Git.

@@ -44,9 +44,9 @@ puede activar **Descargar e instalar automáticamente**. No envía telemetría.
 
 ## Requisito para publicar releases
 
-Cada release en GitHub debe adjuntar `dist/SHA256SUMS.txt` (generado
-automáticamente por `scripts/package-installer.ps1`) junto a
-`Chucao-<versión>-setup.exe` y `Chucao-<versión>-win-x64.zip`. Sin ese archivo,
+Cada release en GitHub debe adjuntar `SHA256SUMS.txt` junto a
+`Chucao-<versión>-setup.exe`. El workflow de [publicación](releasing.md) lo hace y
+publica recién cuando todos los archivos están subidos. Sin ese archivo,
 la descarga automática no ejecuta ningún binario y ofrece abrir la release en el
 navegador.
 

@@ -34,10 +34,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Fallaron los mensajes de error.' }
 $results = [IO.Path]::Combine($root, 'test-results')
 $themeReport = [IO.Path]::Combine($results, 'theme.json')
 $themeProfile = [IO.Path]::Combine($results, 'theme-settings.dat')
-$themeProcess = Start-Process -FilePath ([IO.Path]::Combine($root, 'build', $Executable)) -ArgumentList @('--benchmark-theme', 'test-results\theme-settings.dat', 'test-results\theme.json') -WorkingDirectory $root -WindowStyle Hidden -PassThru
-if (!$themeProcess.WaitForExit(15000)) { $themeProcess.Kill(); throw 'La prueba de temas excedió 15 segundos.' }
-if ($themeProcess.ExitCode -ne 0) { throw 'Falló la prueba de temas.' }
-$themeResult = [IO.File]::ReadAllText($themeReport) | ConvertFrom-Json
+# La espera de cinco segundos de la ayuda se corta si otra aplicación toma el foco.
+# Repetir descarta esa interferencia; un error propio falla las tres veces.
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+    $themeProcess = Start-Process -FilePath ([IO.Path]::Combine($root, 'build', $Executable)) -ArgumentList @('--benchmark-theme', 'test-results\theme-settings.dat', 'test-results\theme.json') -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    if (!$themeProcess.WaitForExit(15000)) { $themeProcess.Kill(); throw 'La prueba de temas excedió 15 segundos.' }
+    if ($themeProcess.ExitCode -ne 0) { throw 'Falló la prueba de temas.' }
+    $themeResult = [IO.File]::ReadAllText($themeReport) | ConvertFrom-Json
+    if ($themeResult.success) { break }
+    Write-Host "Prueba de temas: intento $attempt sin éxito."
+}
 if (!$themeResult.success) { throw 'El cambio de tema o su persistencia no coincidió.' }
 $updatesNewer = [IO.Path]::Combine($results, 'updates-newer.txt')
 $updatesOlder = [IO.Path]::Combine($results, 'updates-older.txt')

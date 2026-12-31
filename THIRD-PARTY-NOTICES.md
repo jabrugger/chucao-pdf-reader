@@ -8,13 +8,13 @@ de Chucao se distribuye con la licencia MIT incluida en [LICENSE](LICENSE).
 - Licencia: BSD de tres cláusulas (estilo BSD).
 - Origen del binario: distribución comunitaria
   [`bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries),
-  versión `chromium/8152`, Windows x64, compilada sin V8.
+  versión `chromium/8193`, Windows x64, compilada sin V8.
 - Uso: `pdfium.dll` se carga dinámicamente al abrir el primer documento.
 - Texto completo: `licenses/pdfium.txt` dentro del paquete y
   `deps/pdfium/LICENSE` en el repositorio de trabajo.
 
 El archivo `pdfium.dll` no se versiona en Git. La versión fijada, su URL y su
-SHA-256 están en `scripts/setup-pdfium.ps1`; el proceso de actualización está en
+SHA-256 están en `scripts/dependencies.json`; el proceso de actualización está en
 [pdfium-update.md](docs/pdfium-update.md).
 
 ## Dependencias de PDFium
@@ -47,8 +47,8 @@ desaparecen dependencias.
 
 ## QPDF — inspección de destinos
 
-- Versión: 12.4.3, distribución oficial `qpdf-12.4.3-msvc64.zip` de
-  [qpdf/qpdf](https://github.com/qpdf/qpdf/releases/tag/v12.4.3).
+- Versión: 12.4.4, distribución oficial `qpdf-12.4.4-msvc64.zip` de
+  [qpdf/qpdf](https://github.com/qpdf/qpdf/releases/tag/v12.4.4).
 - Licencia: Apache 2.0; texto completo y avisos originales en
   `licenses/qpdf/LICENSE.txt` y `licenses/qpdf/NOTICE.md`.
 - Uso: se carga en el proceso auxiliar, solo al navegar a un destino cuyo
@@ -62,12 +62,12 @@ desaparecen dependencias.
   distribuye bajo Apache 2.0; véase `licenses/qpdf/LICENSE.txt` y
   [la información oficial de licencias](https://openssl-library.org/source/license/).
 
-URL y SHA-256 del binario están fijados en `scripts/setup-qpdf.ps1`.
+URL y SHA-256 del binario están fijados en `scripts/dependencies.json`.
 El código fuente oficial de esta versión está disponible en
-[qpdf-12.4.3.tar.gz](https://github.com/qpdf/qpdf/releases/download/v12.4.3/qpdf-12.4.3.tar.gz);
-de ese archivo, verificado con SHA-256
-`c65364f01a47bdbbe3347288fcb47974138192b780827ef815fc677429733563`,
-se obtuvieron los textos de licencia y avisos incluidos sin modificaciones.
+[qpdf-12.4.4.tar.gz](https://github.com/qpdf/qpdf/releases/download/v12.4.4/qpdf-12.4.4.tar.gz)
+(SHA-256 `a01a144904e591f075ffb9e9e559efb52996279badd88ac46d662d3bbc5e36ef`).
+Los textos de licencia y avisos incluidos son los de la etiqueta `v12.4.4` del
+repositorio oficial, sin modificaciones.
 
 ## Marcas y arte
 

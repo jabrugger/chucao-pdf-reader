@@ -1,0 +1,7 @@
+# PDFium, QPDF e Inno Setup se revisan con scripts/check-dependencies.ps1.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

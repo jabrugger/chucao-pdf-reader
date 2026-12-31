@@ -1,24 +1,15 @@
-$ErrorActionPreference = 'Stop'
-$projectRoot = [IO.Path]::GetFullPath([IO.Path]::Combine($PSScriptRoot, '..'))
-$dependencyRoot = [IO.Path]::Combine($projectRoot, 'deps')
+﻿$ErrorActionPreference = 'Stop'
+. ([IO.Path]::Combine($PSScriptRoot, 'dependency-tools.ps1'))
+$pdfium = Get-Dependency 'pdfium'
+$archive = Get-VerifiedDownload $pdfium "pdfium-win-x64-$($pdfium.version).tgz"
 $destination = [IO.Path]::Combine($dependencyRoot, 'pdfium')
-$archive = [IO.Path]::Combine($dependencyRoot, 'pdfium-win-x64-8152.tgz')
-$expected = 'cee2b0e9990bc67c0721774932961b9dbf2766046c10eec925acd4cfba6fdfe3'
-$url = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8152/pdfium-win-x64.tgz'
+# Reemplazar la carpeta completa: mezclar dos versiones dejaría licencias o cabeceras viejas.
+if ([IO.Directory]::Exists($destination)) { Remove-Item -LiteralPath $destination -Recurse -Force }
 [IO.Directory]::CreateDirectory($destination) | Out-Null
-if (![IO.File]::Exists($archive)) {
-    Write-Host 'Descargando PDFium chromium/8152 x64 (sin V8)...'
-    $client = New-Object Net.WebClient
-    try { $client.DownloadFile($url, $archive) } finally { $client.Dispose() }
-}
-$stream = [IO.File]::OpenRead($archive)
-$sha = [Security.Cryptography.SHA256]::Create()
-try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
-finally { $stream.Dispose(); $sha.Dispose() }
-if ($actual -ne $expected) { throw 'SHA-256 incorrecto. No se extrae ni ejecuta la descarga.' }
-& tar.exe -xzf $archive -C $destination
+& ([IO.Path]::Combine($env:SystemRoot, 'System32', 'tar.exe')) -xzf $archive -C $destination
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo extraer PDFium.' }
-if (![IO.File]::Exists([IO.Path]::Combine($destination, 'include', 'fpdfview.h'))) {
-    throw 'El archivo de PDFium no tiene la estructura esperada.'
+$version = [IO.File]::ReadAllText([IO.Path]::Combine($destination, 'VERSION'))
+if (![IO.File]::Exists([IO.Path]::Combine($destination, 'include', 'fpdfview.h')) -or $version -notmatch "(?m)^BUILD=$($pdfium.version)\s*$") {
+    throw 'El archivo de PDFium no tiene la estructura o la versión esperada.'
 }
-Write-Host 'PDFium descargado y verificado.'
+Write-Host "PDFium chromium/$($pdfium.version) x64 (sin V8) descargado y verificado."

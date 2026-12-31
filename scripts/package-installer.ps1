@@ -14,6 +14,7 @@ if (!(Test-Path ([IO.Path]::Combine($portable, 'Chucao.exe')))) {
     throw "Falta la carpeta portable $portable."
 }
 $candidates = @(
+    [IO.Path]::Combine($root, '.tools', 'innosetup', 'ISCC.exe'),
     'C:\Program Files\Inno Setup 7\ISCC.exe',
     'C:\Program Files (x86)\Inno Setup 7\ISCC.exe',
     'C:\Program Files\Inno Setup 6\ISCC.exe',
@@ -32,12 +33,12 @@ $output = [IO.Path]::Combine($root, 'dist', "Chucao-$version-setup.exe")
 if (!(Test-Path $output)) { throw "No se generó $output." }
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
 $size = [math]::Round((Get-Item -LiteralPath $output).Length / 1MB, 2)
-$zip = [IO.Path]::Combine($root, 'dist', "Chucao-$version-win-x64.zip")
 $sums = [IO.Path]::Combine($root, 'dist', 'SHA256SUMS.txt')
 $lines = New-Object System.Collections.Generic.List[string]
-if (Test-Path $zip) {
-    $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
-    $lines.Add("$zipHash  Chucao-$version-win-x64.zip")
+foreach ($name in @("Chucao-$version-win-x64.zip", "Chucao-$version-symbols.zip")) {
+    $file = [IO.Path]::Combine($root, 'dist', $name)
+    if (!(Test-Path $file)) { throw "Falta $file. Ejecutar scripts/package.ps1." }
+    $lines.Add((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() + "  $name")
 }
 $lines.Add("$hash  Chucao-$version-setup.exe")
 [IO.File]::WriteAllText($sums, ($lines -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))

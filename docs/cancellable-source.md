@@ -28,7 +28,7 @@ en una caché de hasta 2 MiB, 2048 entradas y 64 KiB por entrada.
 ## Coordenadas null
 
 PDFium devuelve cero tanto para `null` como para cero en FitH/FitV/FitBH/FitBV.
-QPDF 12.4.3 se carga dinámicamente **en el auxiliar y solo al navegar a un destino
+QPDF se carga dinámicamente **en el auxiliar y solo al navegar a un destino
 ambiguo**. Su ABI C permite consultar el arreglo original, incluso dentro de
 objetos comprimidos o documentos cifrados. El renderizado sigue usando PDFium.
 
@@ -76,5 +76,5 @@ propio proceso aislado (`src/pdf-large-engine.h`). Así se mantienen accesos de
 y Job Object al cambiar de documento, cerrar o sustituir un render, conservando
 la rotación tras la recuperación.
 
-QPDF y sus bibliotecas se descargan con SHA-256 fijado en `setup-qpdf.ps1`. El
+QPDF y sus bibliotecas se descargan con SHA-256 fijado en `scripts/dependencies.json`. El
 paquete incluye el auxiliar, las DLL bajo `qpdf/` y los avisos de licencia.

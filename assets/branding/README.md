@@ -19,8 +19,8 @@ máscara de transparencia; el BMP de respaldo conserva su fondo blanco para GDI.
 El script puede ejecutarse con el original ya versionado; no requiere la carpeta
 Downloads de la PC donde se recibió la imagen.
 
-El icono y el bitmap se incluyen en el ejecutable mediante src/chucao.rc, tanto
-en el build.cmd como en CMake. La aplicación no necesita archivos de imagen junto
+El icono y el bitmap se incluyen en el ejecutable mediante src/chucao.rc, desde
+CMake. La aplicación no necesita archivos de imagen junto
 al EXE. El bitmap de bienvenida se carga bajo demanda y se libera al cerrar.
 
 Verificación: compilación x64 con build.cmd y CMake, extracción del icono de 32 px

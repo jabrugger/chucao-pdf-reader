@@ -36,12 +36,14 @@ if (!$AllowStaleDate) {
 $executable = [IO.Path]::Combine($root, 'build', 'Chucao.exe')
 $engine = [IO.Path]::Combine($root, 'build', 'pdfium.dll')
 $fileReader = Join-Path $root 'build/Chucao.FileReader.exe'
-$qpdfBin = Join-Path $root 'deps/qpdf/qpdf-12.4.3-msvc64/bin'
+$symbols = @((Join-Path $root 'build/Chucao.pdb'), (Join-Path $root 'build/Chucao.FileReader.pdb'))
+. ([IO.Path]::Combine($PSScriptRoot, 'dependency-tools.ps1'))
+$qpdfBin = Get-QpdfFolder
 if (!$SkipBuild) {
     & cmd.exe /c ([IO.Path]::Combine($PSScriptRoot, 'build.cmd'))
     if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación.' }
 }
-foreach ($file in @($executable, $engine, $fileReader, (Join-Path $qpdfBin 'qpdf30.dll'))) {
+foreach ($file in @($executable, $engine, $fileReader, (Join-Path $qpdfBin 'qpdf30.dll')) + $symbols) {
     if (![IO.File]::Exists($file)) { throw "Falta $file. Compilar o revisar scripts/setup-pdfium.ps1." }
 }
 $licenseRoot = [IO.Path]::Combine($root, 'deps', 'pdfium', 'licenses')
@@ -54,6 +56,10 @@ if (![IO.File]::Exists($engineLicense)) {
 }
 foreach ($required in @('LICENSE', 'THIRD-PARTY-NOTICES.md')) {
     if (![IO.File]::Exists([IO.Path]::Combine($root, $required))) { throw "Falta $required." }
+}
+$notices = [IO.File]::ReadAllText([IO.Path]::Combine($root, 'THIRD-PARTY-NOTICES.md'))
+foreach ($text in @("chromium/$((Get-Dependency 'pdfium').version)", "qpdf-$((Get-Dependency 'qpdf').version)-msvc64.zip")) {
+    if (!$notices.Contains($text)) { throw "THIRD-PARTY-NOTICES.md no menciona $text. Actualizarlo junto con scripts/dependencies.json." }
 }
 $name = "Chucao-$Version-win-x64"
 $dist = [IO.Path]::Combine($root, 'dist')
@@ -124,6 +130,11 @@ if ([IO.File]::Exists($zip)) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -LiteralPath $folder -DestinationPath $zip -CompressionLevel Optimal
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
 $size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 2)
+# Sin estos archivos no se puede leer un volcado de error de esta versión.
+$symbolsZip = [IO.Path]::Combine($dist, "Chucao-$Version-symbols.zip")
+if ([IO.File]::Exists($symbolsZip)) { Remove-Item -LiteralPath $symbolsZip -Force }
+Compress-Archive -LiteralPath $symbols -DestinationPath $symbolsZip -CompressionLevel Optimal
+Write-Host "Símbolos: $symbolsZip"
 Write-Host "Paquete portable: $zip"
 Write-Host "Tamaño: $size MiB"
 Write-Host "SHA-256: $hash"

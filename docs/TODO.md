@@ -23,6 +23,15 @@ El contexto de las etapas está en [roadmap.md](roadmap.md).
 - [x] Mostrar «No se pudo cargar la página» solo en la página dañada.
 - [x] Hacer proporcional el zoom con Ctrl+rueda para los touchpads.
 - [x] Corregir en `SECURITY.md` la descripción del uso de red.
+- [x] CMake como única definición de la compilación, con runtime estático y PDB en
+  Release; `scripts/build.cmd` solo lo ejecuta.
+- [x] Publicar los símbolos de cada versión y comprobar que correspondan a sus EXE.
+- [x] PDFium `chromium/8193` y QPDF 12.4.4, con versiones y SHA-256 en
+  `scripts/dependencies.json`.
+- [x] CI con pruebas de interfaz, instalador y paquete, y publicación automática al
+  subir una etiqueta: [releasing.md](releasing.md).
+- [ ] Confirmar en GitHub la primera ejecución del CI nuevo y del workflow Release.
+- [ ] Exigir el CI para cambiar `main` (regla del repositorio en GitHub).
 - [ ] Validación manual: impresora física, touchpad real y unidades de red.
 - [ ] Volver a ejecutar `scripts/prepare-release.ps1` el día de publicación.
 

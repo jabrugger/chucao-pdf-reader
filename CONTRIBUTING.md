@@ -9,6 +9,7 @@ Requiere Visual Studio con las herramientas de C++ x64.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/setup-pdfium.ps1
+powershell -ExecutionPolicy Bypass -File scripts/setup-qpdf.ps1
 scripts\build.cmd
 powershell -ExecutionPolicy Bypass -File scripts/test-reader.ps1
 ```
@@ -16,6 +17,11 @@ powershell -ExecutionPolicy Bypass -File scripts/test-reader.ps1
 Revisá el código de salida de `test-reader.ps1` (0 = todo bien). Algunas pruebas
 con ventana pueden fallar por tiempo si el equipo está muy cargado; repetí antes
 de sospechar del cambio. Cierra `build\Chucao.exe` antes de compilar.
+
+Un archivo nuevo en `tools/` se agrega con `chucao_tool` en `CMakeLists.txt`, la única
+definición de la compilación, y a la lista de `scripts/test-console.ps1`. GitHub
+Actions compila, ejecuta las pruebas de consola y de interfaz, y prueba el paquete en
+cada pull request.
 
 ## Organización del código
 
