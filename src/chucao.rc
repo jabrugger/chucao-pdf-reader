@@ -1,8 +1,9 @@
+// Before the includes: app-info.h has accented text in UTF-8.
+#pragma code_page(65001)
 #include "resource.h"
 #include "app-info.h"
 #include <windows.h>
 #include <commctrl.h>
-#pragma code_page(65001)
 IDI_CHUCAO ICON "assets/branding/chucao.ico"
 IDB_CHUCAO_HOME BITMAP "assets/branding/chucao-home.bmp"
 IDB_CHUCAO_LOGO RCDATA "assets/branding/chucao-icon-256.png"
