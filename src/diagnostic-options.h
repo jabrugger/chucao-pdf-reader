@@ -18,11 +18,12 @@
     bool outlineFilterTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-outline-filter";
     bool windowTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-window";
     bool fitTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-fit";
+    bool largePageTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-large-page";
     bool updatesTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-updates";
     int sessionTest = argv ? (argc == 6 && std::wstring(argv[1]) == L"--benchmark-session-write" ? 1 : argc == 4 && std::wstring(argv[1]) == L"--benchmark-session-read" ? 2 : argc == 4 && std::wstring(argv[1]) == L"--benchmark-session-off" ? 3 : 0) : 0;
     bool interfaceTest = argv && argc >= 4 && std::wstring(argv[1]) == L"--benchmark-interface";
     bool thumbnailStressTest = argv && argc == 4 && std::wstring(argv[1]) == L"--benchmark-thumbnail-stress";
-    bool benchmark = thumbnailStressTest || sessionTest || interfaceTest || recentTest || themeTest || startupTest || dpiTest || keysTest || hcTest || rapidTest || tabsTest || outlineFilterTest || windowTest || fitTest || updatesTest || stateTest || (argv && argc >= 4 && (std::wstring(argv[1]) == L"--benchmark-open" || navigationTest || textTest || outlineTest || linksTest || passwordTest));
+    bool benchmark = thumbnailStressTest || sessionTest || interfaceTest || recentTest || themeTest || startupTest || dpiTest || keysTest || hcTest || rapidTest || tabsTest || outlineFilterTest || windowTest || fitTest || largePageTest || updatesTest || stateTest || (argv && argc >= 4 && (std::wstring(argv[1]) == L"--benchmark-open" || navigationTest || textTest || outlineTest || linksTest || passwordTest));
     bool previewHome = argv && argc >= 3 && std::wstring(argv[1]) == L"--preview-home";
     bool previewAbout = argv && argc >= 3 && std::wstring(argv[1]) == L"--preview-about";
     bool previewLoading = argv && argc == 4 && std::wstring(argv[1]) == L"--preview-loading";

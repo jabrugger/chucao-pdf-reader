@@ -5,9 +5,8 @@ Se instaló la carga de desarrollo de escritorio con C++ en Visual Studio Commun
 2026 y el Windows SDK. PDFium chromium/8152 x64 se descargó con el script existente
 y su SHA-256 coincidió. No se cambiaron asociaciones de archivos ni servicios.
 
-`scripts/build.cmd` detecta Visual Studio con `vswhere`, inicializa el entorno x64
-y mantiene el respaldo para la instalación original de Visual Studio 2017.
-También acepta un Developer Command Prompt x64 ya inicializado.
+`scripts/build.cmd` busca con `vswhere` el CMake incluido en Visual Studio y compila
+con él. Desde la 0.2.29 ya no existe el respaldo directo para Visual Studio 2017.
 
 La compilación Release con `/W4` y las pruebas existentes pasaron antes de modificar
 la navegación. Tras añadir desplazamiento horizontal se repitieron motor, geometría,

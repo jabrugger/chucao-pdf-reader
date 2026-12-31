@@ -373,14 +373,23 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 want ? L"Chucao quedó asociado a los PDF." : L"Asociación quitada.");
             return TRUE;
         }
+        // Write only what the user changed in this dialog; the rest stays as saved,
+        // possibly by another window.
+        auto changedOptions = [&](AppSettings& value) {
+            bool restore = SettingChecked(dialog, IDC_SETTINGS_RESTORE), outline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
+            bool updates = SettingChecked(dialog, IDC_SETTINGS_UPDATES), automatic = SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE);
+            if (restore != app->restoreLastSession) value.restoreSession = restore;
+            if (outline != app->autoShowOutline) value.autoShowOutline = outline;
+            if (updates != app->checkUpdates) value.checkUpdates = updates;
+            if (IsWindowEnabled(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE)) && automatic != app->autoUpdate) value.autoUpdate = automatic;
+        };
+        auto store = [&](const std::function<void(AppSettings&)>& change) -> std::optional<AppSettings> {
+            if (!app->ConfigureSettings()) return {};
+            return SettingsStore(app->settingsFile).Update(app->CollectSettings(), change);
+        };
         auto saveOptions = [&]() {
-            AppSettings value = app->CollectSettings();
-            value.restoreSession = SettingChecked(dialog, IDC_SETTINGS_RESTORE);
-            value.autoShowOutline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
-            value.checkUpdates = SettingChecked(dialog, IDC_SETTINGS_UPDATES);
-            value.autoUpdate = IsWindowEnabled(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE)) ?
-                SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE) : app->autoUpdate;
-            if (!app->ConfigureSettings() || !SettingsStore(app->settingsFile).Write(value)) {
+            auto stored = store(changedOptions);
+            if (!stored) {
                 SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
                 SetSettingChecked(dialog, IDC_SETTINGS_OUTLINE, app->autoShowOutline);
                 SetSettingChecked(dialog, IDC_SETTINGS_UPDATES, app->checkUpdates);
@@ -388,6 +397,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 syncAutoUpdate(dialog);
                 SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudieron guardar las opciones."); return;
             }
+            const auto& value = *stored;
             bool wasRestoring = app->restoreLastSession;
             app->restoreLastSession = value.restoreSession;
             app->autoShowOutline = value.autoShowOutline; // applies from the next document on
@@ -401,16 +411,12 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         };
         auto applyThemeChoice = [&](int choice) {
             bool system = choice == 0;
-            // Keep the current window placement while changing the other options.
-            AppSettings value = app->CollectSettings();
-            value.dark = system ? SystemPrefersDark() : choice == 2;
-            value.followSystem = system;
-            value.restoreSession = SettingChecked(dialog, IDC_SETTINGS_RESTORE);
-            value.autoShowOutline = SettingChecked(dialog, IDC_SETTINGS_OUTLINE);
-            value.checkUpdates = SettingChecked(dialog, IDC_SETTINGS_UPDATES);
-            value.autoUpdate = IsWindowEnabled(GetDlgItem(dialog, IDC_SETTINGS_AUTO_UPDATE)) ?
-                SettingChecked(dialog, IDC_SETTINGS_AUTO_UPDATE) : app->autoUpdate;
-            if (!app->ConfigureSettings() || !SettingsStore(app->settingsFile).Write(value)) {
+            auto stored = store([&](AppSettings& value) {
+                value.dark = system ? SystemPrefersDark() : choice == 2;
+                value.followSystem = system;
+                changedOptions(value);
+            });
+            if (!stored) {
                 for (int themeId : {IDC_SETTINGS_THEME_SYSTEM, IDC_SETTINGS_THEME_LIGHT, IDC_SETTINGS_THEME_DARK})
                     InvalidateRect(GetDlgItem(dialog, themeId), nullptr, FALSE);
                 SetSettingChecked(dialog, IDC_SETTINGS_RESTORE, app->restoreLastSession);
@@ -420,6 +426,7 @@ INT_PTR CALLBACK SettingsProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
                 syncAutoUpdate(dialog);
                 SetDlgItemTextW(dialog, IDC_SETTINGS_STATUS, L"No se pudieron guardar las opciones."); return;
             }
+            const auto& value = *stored;
             bool wasRestoring = app->restoreLastSession;
             app->restoreLastSession = value.restoreSession; app->followSystemTheme = value.followSystem;
             app->autoShowOutline = value.autoShowOutline; // applies from the next document on

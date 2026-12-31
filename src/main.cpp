@@ -84,20 +84,19 @@ bool TryRunPendingUpdate(int argc, LPWSTR* argv) {
         return false;
     }
     if (CountRunningChucaoProcesses() > 1) return false;
+    // Save what was asked to open before touching the pending update: if that fails,
+    // open it now and leave the installation for another start.
+    SessionStore reopen(appDir + L"\\update-reopen.dat");
+    std::vector<std::wstring> arguments;
+    for (int i = 1; argv && i < argc; ++i) arguments.push_back(argv[i]);
+    auto session = SessionFromArguments(arguments);
+    if (!session.paths.empty() && !reopen.Write(session)) return false;
     bool valid = ComputeFileSha256(pending->installerPath) == pending->sha256;
     store.Clear();
-    if (!valid) {
-        CleanupOldInstallers(updatesDir);
-        return false;
-    }
-    std::wstring relaunchArgs;
-    for (int i = 1; argv && i < argc; ++i) {
-        if (!relaunchArgs.empty()) relaunchArgs += L' ';
-        relaunchArgs += L"\"";
-        relaunchArgs += argv[i];
-        relaunchArgs += L"\"";
-    }
-    return LaunchSilentInstaller(pending->installerPath, CurrentExeDirectory(), relaunchArgs);
+    if (!valid) CleanupOldInstallers(updatesDir);
+    else if (LaunchSilentInstaller(pending->installerPath, CurrentExeDirectory())) return true;
+    if (!session.paths.empty()) DeleteFileW((appDir + L"\\update-reopen.dat").c_str());
+    return false;
 }
 } // namespace
 
@@ -145,6 +144,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     app.outlineFilterTest = outlineFilterTest;
     app.windowTest = windowTest;
     app.fitTest = fitTest;
+    app.largePageTest = largePageTest;
     if (benchmark) for (int i = 4; i < argc; ++i)
         for (int turn = 1; turn <= 3; ++turn)
             if (std::wstring(argv[i]) == L"--test-rotation=" + std::to_wstring(turn)) app.testRotation = turn;

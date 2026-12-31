@@ -31,12 +31,27 @@ $leeme = [IO.File]::ReadAllText([IO.Path]::Combine($folder, 'LEEME.txt'))
 if (!$leeme.Contains("Fecha de release: $expectedDate")) {
     throw "LEEME.txt no incluye la fecha de release esperada ($expectedDate)."
 }
+# Cada ejecutable guarda (registro RSDS) el nombre y el GUID de su PDB. Comprobar que
+# los símbolos son de estos binarios y que no se filtró la carpeta de compilación.
+$symbolsZip = $Zip -replace '-win-x64\.zip$', '-symbols.zip'
+if (![IO.File]::Exists($symbolsZip)) { throw "Faltan los símbolos: $symbolsZip" }
+$symbolsFolder = [IO.Path]::Combine($check, 'symbols')
+Expand-Archive -LiteralPath $symbolsZip -DestinationPath $symbolsFolder
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+foreach ($module in @('Chucao', 'Chucao.FileReader')) {
+    $binary = $latin1.GetString([IO.File]::ReadAllBytes([IO.Path]::Combine($folder, "$module.exe")))
+    $symbols = $latin1.GetString([IO.File]::ReadAllBytes([IO.Path]::Combine($symbolsFolder, "$module.pdb")))
+    $record = [Text.RegularExpressions.Regex]::Match($binary, "RSDS([\s\S]{16})[\s\S]{4}$([Text.RegularExpressions.Regex]::Escape($module))\.pdb\x00")
+    if (!$record.Success) { throw "$module.exe no indica su PDB, o guarda una ruta local." }
+    if ($symbols.IndexOf($record.Groups[1].Value, [StringComparison]::Ordinal) -lt 0) { throw "$module.pdb no corresponde a $module.exe." }
+}
 $sample = [IO.Path]::Combine($output, 'sample.pdf')
 if (![IO.File]::Exists($sample)) { & ([IO.Path]::Combine($PSScriptRoot, 'smoke-test.ps1')) }
 $report = [IO.Path]::Combine($output, 'package-open.json')
 $exe = [IO.Path]::Combine($folder, 'Chucao.exe')
 $sourceTest = Join-Path $root 'build/source-test.exe'
-$qpdfTool = Join-Path $root 'deps/qpdf/qpdf-12.4.3-msvc64/bin/qpdf.exe'
+. ([IO.Path]::Combine($PSScriptRoot, 'dependency-tools.ps1'))
+$qpdfTool = Join-Path (Get-QpdfFolder) 'qpdf.exe'
 & $sourceTest (Join-Path $output ('package-source-' + [Guid]::NewGuid().ToString('N'))) $qpdfTool (Join-Path $folder 'Chucao.FileReader.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Falló la resolución de destinos con las dependencias empaquetadas.' }
 $process = Start-Process -FilePath $exe -ArgumentList @('--benchmark-open', ('"' + $sample + '"'), ('"' + $report + '"')) -WindowStyle Hidden -PassThru
@@ -58,4 +73,4 @@ if (!$aboutProcess.WaitForExit(15000)) {
 if ($aboutProcess.ExitCode -ne 0 -or ![IO.File]::Exists($aboutReport + '.about.bmp')) {
     throw 'El lector empaquetado no pudo crear Acerca de: falta el manifiesto incrustado (Common Controls v6).'
 }
-Write-Host "Paquete verificado: $([IO.Path]::GetFileName($Zip)) abre, renderiza, muestra Acerca de y contiene avisos y licencias."
+Write-Host "Paquete verificado: $([IO.Path]::GetFileName($Zip)) abre, renderiza, muestra Acerca de, contiene avisos y licencias, y sus PDB corresponden."

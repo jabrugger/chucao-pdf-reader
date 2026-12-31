@@ -5,7 +5,7 @@
 // Internal fragment of main.cpp: include it only from there, after the Windows/PDFium headers.
 namespace {
 struct Result {
-    enum Kind { Image, Opened, Password, Failure, Search, Printed, Geometry, Copied, OutlineReady, LinksReady, LinkFollowed, OutlineFollowed, Closed, SearchCount, SearchHighlights, Thumbnail } kind = Failure;
+    enum Kind { Image, Opened, Password, Failure, Search, Printed, Geometry, Copied, OutlineReady, LinksReady, LinkFollowed, OutlineFollowed, Closed, SearchCount, SearchHighlights, Thumbnail, Detail } kind = Failure;
     DocumentOutline outline;
     PageCoordinates coordinates;
     std::vector<PageLink> links;
@@ -13,6 +13,9 @@ struct Result {
     unsigned long long document = 0, revision = 0, viewVersion = 0;
     int rotation = 0;
     int page = 0, pages = 0, width = 0, height = 0, match = -1;
+    // Detail only: which part of the page, laid out at fullWidth x fullHeight, the pixels cover.
+    PixelRect region;
+    int fullWidth = 0, fullHeight = 0;
     double milliseconds = 0;
     double scale = 1;
     double pageWidth = 0, pageHeight = 0;
@@ -26,6 +29,19 @@ struct Result {
     std::wstring message;
     std::vector<unsigned char> pixels;
 };
+
+struct DetailRequest { int page = 0; PixelRect region; int fullWidth = 0, fullHeight = 0; };
+
+// Release native objects on every path, including an allocation that throws.
+struct PdfPageCloser { void operator()(FPDF_PAGE page) const { FPDF_ClosePage(page); } };
+struct PdfTextCloser { void operator()(FPDF_TEXTPAGE text) const { FPDFText_ClosePage(text); } };
+struct PdfBitmapCloser { void operator()(FPDF_BITMAP bitmap) const { FPDFBitmap_Destroy(bitmap); } };
+using PdfPageHandle = std::unique_ptr<std::remove_pointer_t<FPDF_PAGE>, PdfPageCloser>;
+using PdfTextHandle = std::unique_ptr<std::remove_pointer_t<FPDF_TEXTPAGE>, PdfTextCloser>;
+using PdfBitmapHandle = std::unique_ptr<std::remove_pointer_t<FPDF_BITMAP>, PdfBitmapCloser>;
+
+// The isolated engine did not answer: it crashed, ran out of memory or was cancelled.
+struct EngineFailure {};
 
 // All PDFium calls and handles live on this single worker thread.
 class PdfWorker {
@@ -122,9 +138,11 @@ class PdfWorker {
                 req.WString(scan->query); req.Pod(scan->options);
                 std::vector<unsigned char> resp;
                 int ordinalDelta = 0;
-                if (!source_->EngineCall(pdfsource::EngineCountPage, req.data, resp)) return;
+                // A page the engine cannot read has no matches, as in the normal mode;
+                // stopping here would leave the total unfinished forever.
+                bool answered = source_->EngineCall(pdfsource::EngineCountPage, req.data, resp);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.Pod(count) || !in.Pod(ordinalDelta)) return;
+                if (!answered || !in.Pod(count) || !in.Pod(ordinalDelta)) count = ordinalDelta = 0;
                 scan->ordinal = static_cast<int>(std::min(2000000000LL, static_cast<long long>(scan->ordinal) + ordinalDelta));
             } else {
                 auto page = LoadPage(scan->page);
@@ -164,17 +182,203 @@ class PdfWorker {
     }
     std::thread thread_;
 
-    void Send(std::unique_ptr<Result> result) {
-        result->document = document_; result->rotation = rotation_;
+    void Send(std::unique_ptr<Result> result) { auto document = document_; Send(std::move(result), document); }
+    void Send(std::unique_ptr<Result> result, unsigned long long document) {
+        result->document = document; result->rotation = rotation_;
         if (PostMessageW(owner_, Ready, 0, reinterpret_cast<LPARAM>(result.get()))) result.release();
     }
-    void Queue(std::function<void()> job) {
-        { std::lock_guard<std::mutex> lock(mutex_); jobs_.Push(std::move(job)); }
+    // `failure` fills the reply for a job that could not finish (engine crash or no
+    // memory). Without a reply the window would wait for that result forever.
+    void Queue(std::function<void()> job, std::function<void(Result&)> failure = {}) {
+        auto guarded = [this, job = std::move(job), failure = std::move(failure)] {
+            try { job(); }
+            catch (...) {
+                if (!failure || IoCancelled()) return;
+                auto result = std::make_unique<Result>(); failure(*result); Send(std::move(result));
+            }
+        };
+        { std::lock_guard<std::mutex> lock(mutex_); jobs_.Push(std::move(guarded)); }
         wake_.notify_one();
     }
     void QueueBackground(std::function<void()> job, bool thumbnail = false) {
         { std::lock_guard<std::mutex> lock(mutex_); jobs_.PushBackground(std::move(job), thumbnail); }
         wake_.notify_one();
+    }
+    // An aborted PDFium callback or killed large-engine helper can leave no reusable
+    // parser state. Recreate the document before the next operation; reading
+    // rotation_ is preserved across recovery.
+    void RecoverSource() {
+        if (!HasDoc() || !source_ || !source_->Interrupted() || IoCancelled()) return;
+        if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
+        largeMode_ = false; source_.reset(); originalRotations_.clear();
+        if (!OpenSource() && !IoCancelled()) {
+            auto result = std::make_unique<Result>(); result->message = L"No se pudo retomar la lectura del PDF."; Send(std::move(result));
+        }
+    }
+    std::vector<unsigned char> CallEngine(DWORD command, const std::vector<unsigned char>& request) {
+        std::vector<unsigned char> response;
+        if (!source_->EngineCall(command, request, response)) throw EngineFailure{};
+        return response;
+    }
+    static void RequireReply(bool complete) { if (!complete) throw EngineFailure{}; }
+    // Renders a whole page or, with a region, the visible part of a large one.
+    // Returns false when the rest of the batch no longer matters.
+    bool RenderPage(const pdflarge::RenderParams& params, unsigned long long revision, unsigned long long viewVersion) {
+        const bool detail = !params.region.Empty();
+        auto prepare = [&] {
+            auto result = std::make_unique<Result>();
+            result->revision = revision; result->viewVersion = viewVersion; result->page = params.page;
+            if (detail) {
+                result->kind = Result::Detail; result->region = params.region;
+                result->fullWidth = params.fullWidth; result->fullHeight = params.fullHeight;
+            }
+            return result;
+        };
+        auto fail = [&](const std::wstring& message) {
+            if (cancelled_ || revision != revision_) return false;
+            auto result = prepare(); result->message = message; Send(std::move(result)); return true;
+        };
+        try {
+            RecoverSource(); // A page that killed the helper must not take the next ones with it.
+            if (cancelled_ || !HasDoc() || revision != revision_) return false;
+            auto result = prepare();
+            if (largeMode_) {
+                pdflarge::BinWriter request; request.Pod(params);
+                auto response = CallEngine(pdfsource::EngineRender, request.data);
+                pdflarge::BinReader in(response.data(), response.size());
+                pdflarge::RenderReplyHeader header{};
+                RequireReply(in.Pod(header) && in.WString(result->message) && in.Vec(result->pixels));
+                if (!header.ok) return fail(result->message);
+                result->width = header.width; result->height = header.height; result->scale = header.scale;
+                result->pageWidth = header.pageWidth; result->pageHeight = header.pageHeight;
+                result->coordinates = header.coordinates; result->milliseconds = header.milliseconds;
+            } else {
+                LARGE_INTEGER start{}, end{}, frequency{};
+                QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&start);
+                PdfPageHandle page(LoadPage(params.page));
+                if (!page) return fail(PageFailureMessage(params.page, PageFailure::Read));
+                double width = FPDF_GetPageWidth(page.get()), height = FPDF_GetPageHeight(page.get());
+                if (!(width > 0 && height > 0 && std::isfinite(width) && std::isfinite(height)))
+                    return fail(PageFailureMessage(params.page, PageFailure::Dimensions));
+                result->pageWidth = width; result->pageHeight = height;
+                result->coordinates = ReadPageCoordinates(page.get());
+                // Bound allocations before conversion to integers; never render giant pages unchecked.
+                auto plan = pdflarge::PlanRender(params, width, height);
+                if (plan.width <= 0 || plan.height <= 0) return fail(PageFailureMessage(params.page, PageFailure::Dimensions));
+                result->width = plan.width; result->height = plan.height; result->scale = plan.scale;
+                result->pixels.resize(static_cast<size_t>(plan.width) * plan.height * 4);
+                PdfBitmapHandle bitmap(FPDFBitmap_CreateEx(plan.width, plan.height, FPDFBitmap_BGRA, result->pixels.data(), plan.width * 4));
+                if (!bitmap) return fail(PageFailureMessage(params.page, PageFailure::Memory));
+                FPDFBitmap_FillRect(bitmap.get(), 0, 0, plan.width, plan.height, 0xffffffff);
+                struct PauseContext { PdfWorker* worker; unsigned long long revision; } context{this, revision};
+                IFSDK_PAUSE pause{}; pause.version = 1; pause.user = &context;
+                pause.NeedToPauseNow = [](IFSDK_PAUSE* value) -> FPDF_BOOL {
+                    auto state = static_cast<PauseContext*>(value->user);
+                    return state->worker->cancelled_ || state->revision != state->worker->revision_;
+                };
+                int state = FPDF_RenderPageBitmap_Start(bitmap.get(), page.get(), plan.left, plan.top, plan.fullWidth, plan.fullHeight, 0, FPDF_ANNOT, &pause);
+                while (state == FPDF_RENDER_TOBECONTINUED && !cancelled_ && revision == revision_)
+                    state = FPDF_RenderPage_Continue(page.get(), &pause);
+                FPDF_RenderPage_Close(page.get());
+                if (state != FPDF_RENDER_DONE) return fail(PageFailureMessage(params.page, PageFailure::Render));
+                QueryPerformanceCounter(&end);
+                result->milliseconds = 1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart;
+            }
+            if (!detail) result->kind = Result::Image;
+            if (revision == revision_) Send(std::move(result));
+            return true;
+        }
+        catch (const EngineFailure&) { return fail(PageFailureMessage(params.page, PageFailure::Read)); }
+        catch (const std::bad_alloc&) { return fail(PageFailureMessage(params.page, PageFailure::Memory)); }
+    }
+
+    // A print job owns a second copy of the document. Changing tabs, rotating or
+    // cancelling reads in the window cannot interrupt it, and the worker prints one
+    // page per turn so the reader keeps responding meanwhile.
+    struct PrintJob {
+        HDC dc = nullptr;
+        int next = 0, last = 0;
+        unsigned long long document = 0;
+        std::unique_ptr<PdfSourceProcess> source;
+        FPDF_DOCUMENT pdf = nullptr;
+        bool large = false, started = false;
+        PrintJob() = default;
+        PrintJob(const PrintJob&) = delete;
+        ~PrintJob() { Close(); }
+        void Close() {
+            if (pdf) { FPDF_CloseDocument(pdf); pdf = nullptr; }
+            source.reset();
+            if (started) { AbortDoc(dc); started = false; }
+            if (dc) { DeleteDC(dc); dc = nullptr; }
+        }
+    };
+    void FinishPrint(PrintJob& job, const std::wstring& message) {
+        job.Close(); // Release the printer before telling the user.
+        auto result = std::make_unique<Result>(); result->kind = Result::Printed; result->message = message;
+        Send(std::move(result), job.document);
+    }
+    static const wchar_t* PrintFailureText() { return L"No se pudo completar la impresión. Revisá la impresora y la cola de impresión."; }
+    bool OpenPrintSource(PrintJob& job) {
+        job.source = std::make_unique<PdfSourceProcess>(sourceHelper_);
+        job.source->SetCancellation([this] { return cancelled_.load(); });
+        // A different size means the file was replaced: do not print something else.
+        if (!job.source->Open(sourcePath_) || !source_ || job.source->Length() != source_->Length()) return false;
+        if (job.source->Length() > (std::numeric_limits<unsigned long>::max)()) {
+            int pages = 0; bool copy = false, print = false; unsigned long error = 0;
+            job.large = job.source->EngineOpen(sourcePassword_, pages, copy, print, error);
+            return job.large && print && job.last < pages;
+        }
+        auto access = job.source->Access();
+        job.pdf = FPDF_LoadCustomDocument(&access, sourcePassword_.c_str());
+        job.source->FinishMetadata();
+        return job.pdf && (FPDF_GetDocPermissions(job.pdf) & 4) && job.last < FPDF_GetPageCount(job.pdf);
+    }
+    bool PrintLargePage(PdfSourceProcess& source, HDC dc, int index) {
+        int availableW = GetDeviceCaps(dc, HORZRES), availableH = GetDeviceCaps(dc, VERTRES);
+        pdflarge::RenderParams params{};
+        params.page = index; params.viewportWidth = availableW; params.viewportHeight = availableH;
+        params.mode = static_cast<int>(ZoomMode::FitPage); params.print = true;
+        pdflarge::BinWriter request; request.Pod(params);
+        std::vector<unsigned char> response, pixels; pdflarge::RenderReplyHeader header{}; std::wstring message;
+        if (!source.EngineCall(pdfsource::EngineRender, request.data, response)) return false;
+        pdflarge::BinReader in(response.data(), response.size());
+        if (!in.Pod(header) || !in.WString(message) || !in.Vec(pixels) || !header.ok ||
+            header.width <= 0 || header.height <= 0 || pixels.empty() || StartPage(dc) <= 0) return false;
+        double scale = std::min(static_cast<double>(availableW) / header.width, static_cast<double>(availableH) / header.height);
+        int outW = std::max(1, static_cast<int>(header.width * scale)), outH = std::max(1, static_cast<int>(header.height * scale));
+        BITMAPINFO info{}; info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = header.width; info.bmiHeader.biHeight = -header.height;
+        info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
+        bool ok = StretchDIBits(dc, (availableW - outW) / 2, (availableH - outH) / 2, outW, outH,
+            0, 0, header.width, header.height, pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY) > 0;
+        return EndPage(dc) > 0 && ok;
+    }
+    static bool PrintPage(FPDF_PAGE page, HDC dc) {
+        if (!page) return false;
+        int availableW = GetDeviceCaps(dc, HORZRES), availableH = GetDeviceCaps(dc, VERTRES);
+        double w = FPDF_GetPageWidth(page), h = FPDF_GetPageHeight(page);
+        double scale = (w > 0 && h > 0) ? std::min(availableW / w, availableH / h) : 0;
+        if (!(scale > 0) || StartPage(dc) <= 0) return false;
+        int outW = static_cast<int>(w * scale), outH = static_cast<int>(h * scale);
+        bool ok = FPDF_RenderPage(dc, page, (availableW - outW) / 2, (availableH - outH) / 2, outW, outH, 0, FPDF_PRINTING | FPDF_ANNOT) != 0;
+        return EndPage(dc) > 0 && ok;
+    }
+    void FinishPrintedDocument(PrintJob& job, bool ok) {
+        if (ok) { job.started = false; ok = EndDoc(job.dc) > 0; }
+        FinishPrint(job, ok ? L"Documento enviado a la impresora." : PrintFailureText());
+    }
+    void QueuePrintPage(std::shared_ptr<PrintJob> job) {
+        QueueBackground([this, job] {
+            bool ok = false;
+            try {
+                if (!cancelled_) {
+                    if (job->large) ok = PrintLargePage(*job->source, job->dc, job->next);
+                    else ok = PrintPage(PdfPageHandle(FPDF_LoadPage(job->pdf, job->next)).get(), job->dc);
+                }
+            } catch (...) { ok = false; }
+            if (ok && job->next < job->last) { ++job->next; QueuePrintPage(job); return; }
+            FinishPrintedDocument(*job, ok);
+        });
     }
     void Run() {
         FPDF_LIBRARY_CONFIG config{}; config.version = 2;
@@ -188,17 +392,8 @@ class PdfWorker {
                 job = jobs_.Take();
             }
             operationCancelled_ = {};
-            if (HasDoc() && source_ && source_->Interrupted() && !IoCancelled()) {
-                // An aborted PDFium callback or killed large-engine helper can leave
-                // no reusable parser state. Recreate the document before the next
-                // operation; reading rotation_ is preserved across recovery.
-                if (pdf_) { FPDF_CloseDocument(pdf_); pdf_ = nullptr; }
-                largeMode_ = false; source_.reset(); originalRotations_.clear();
-                if (!OpenSource() && !IoCancelled()) {
-                    auto result = std::make_unique<Result>(); result->message = L"No se pudo retomar la lectura del PDF."; Send(std::move(result));
-                }
-            }
-            job();
+            // An exception must never leave this thread: it would end the whole app.
+            try { RecoverSource(); job(); } catch (...) {}
             operationCancelled_ = {};
         }
         CloseSource();
@@ -244,7 +439,7 @@ public:
                 if (result->pages <= 0) { result->kind = Result::Failure; result->message = L"El PDF no tiene páginas válidas."; }
             }
             Send(std::move(result));
-        });
+        }, [this](Result& result) { CloseSource(); result.message = L"No hay memoria suficiente para abrir el PDF."; });
     }
     void Close(unsigned long long document) {
         wantedDocument_ = document; ++revision_; ++searchRevision_; CancelThumbnails();
@@ -268,21 +463,20 @@ public:
             if (!HasDoc() || document != document_ || document != wantedDocument_ || cancelled_) return;
             auto result = std::make_unique<Result>(); result->kind = Result::OutlineReady;
             if (largeMode_) {
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineOutline, {}, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineOutline, {});
                 pdflarge::BinReader in(resp.data(), resp.size());
                 DWORD count = 0;
-                if (!in.Pod(result->outline.limited) || !in.Pod(count) || count > 4096) return;
+                RequireReply(in.Pod(result->outline.limited) && in.Pod(count) && count <= 4096);
                 result->outline.entries.resize(count);
                 for (DWORD i = 0; i < count; ++i) {
                     auto& e = result->outline.entries[i];
-                    if (!in.WString(e.title) || !in.Pod(e.parent) || !in.Pod(e.page) || !in.Dest(e.destination)) return;
+                    RequireReply(in.WString(e.title) && in.Pod(e.parent) && in.Pod(e.page) && in.Dest(e.destination));
                 }
             } else {
                 result->outline = ReadOutline(pdf_, [this, document] { return cancelled_ || document != wantedDocument_; });
             }
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
-        });
+        }, [](Result& result) { result.kind = Result::OutlineReady; result.message = L"No se pudo leer el índice del documento."; });
     }
     void LoadLinks(int page, unsigned long long document) {
         Queue([this, page, document] {
@@ -290,10 +484,9 @@ public:
             auto result = std::make_unique<Result>(); result->kind = Result::LinksReady; result->page = page;
             if (largeMode_) {
                 pdflarge::BinWriter req; req.Pod(page); req.Pod(rotation_);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineLinks, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineLinks, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.Vec(result->links)) return;
+                RequireReply(in.Vec(result->links));
             } else {
                 auto pdfPage = LoadPage(page);
                 if (pdfPage) {
@@ -302,7 +495,7 @@ public:
                 }
             }
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
-        });
+        }, [page](Result& result) { result.kind = Result::LinksReady; result.page = page; });
     }
     void FollowLink(int page, double x, double y, unsigned long long document, unsigned long long selection, DestinationViewport previous = {}) {
         auto navigation = ++navigationRevision_;
@@ -313,15 +506,16 @@ public:
             auto result = std::make_unique<Result>(); result->kind = Result::LinkFollowed; result->revision = selection;
             if (largeMode_) {
                 pdflarge::BinWriter req; req.Pod(page); req.Pod(x); req.Pod(y); req.Pod(rotation_); req.Pod(previous);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineFollowLink, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineFollowLink, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.Link(result->linkTarget)) return;
+                RequireReply(in.Link(result->linkTarget));
             } else {
                 result->linkTarget = ResolvePageLink(pdf_, page, x, y, [this](int index) { return LoadPage(index); },
                     [this](PdfDestination& target, int source, int annotation) { RefineDestination(target, source, annotation); }, previous);
             }
             if (!IoCancelled()) Send(std::move(result));
+        }, [selection](Result& result) {
+            result.kind = Result::LinkFollowed; result.revision = selection; result.message = L"No se pudo acceder al destino del enlace.";
         });
     }
     void FollowDestination(PdfDestination destination, unsigned long long document, unsigned long long interaction, DestinationViewport previous = {}) {
@@ -333,93 +527,44 @@ public:
             auto result = std::make_unique<Result>(); result->kind = Result::OutlineFollowed; result->revision = interaction;
             if (largeMode_) {
                 pdflarge::BinWriter req; req.Dest(destination); req.Pod(rotation_); req.Pod(previous);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineFollowDest, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineFollowDest, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.Link(result->linkTarget)) return;
+                RequireReply(in.Link(result->linkTarget));
             } else {
                 RefineDestination(destination);
                 static_cast<DestinationLocation&>(result->linkTarget) = ResolveDestination(pdf_, destination, [this](int index) { return LoadPage(index); }, previous);
                 result->linkTarget.hit = true;
             }
             if (!IoCancelled()) Send(std::move(result));
+        }, [interaction](Result& result) {
+            result.kind = Result::OutlineFollowed; result.revision = interaction;
+            result.message = L"No se pudo acceder al destino de esta entrada del índice.";
         });
     }
     unsigned long long Render(std::vector<int> requested, int viewportWidth, int viewportHeight, double zoom, ZoomMode mode, int gap,
-        unsigned long long document, unsigned long long viewVersion) {
+        unsigned long long document, unsigned long long viewVersion, std::vector<DetailRequest> details = {}) {
         auto revision = ++revision_;
-        Queue([this, requested, viewportWidth, viewportHeight, zoom, mode, gap, revision, document, viewVersion] {
-          operationCancelled_ = [this, revision] { return revision != revision_; };
-          for (int page : requested) {
+        Queue([this, requested = std::move(requested), details = std::move(details), viewportWidth, viewportHeight, zoom, mode, gap, revision, document, viewVersion] {
+            operationCancelled_ = [this, revision] { return revision != revision_; };
             if (cancelled_ || !HasDoc() || document != document_ || revision != revision_) return;
-            auto result = std::make_unique<Result>(); result->revision = revision; result->viewVersion = viewVersion; result->page = page;
-            if (largeMode_) {
-                pdflarge::RenderParams params{};
-                params.page = page; params.viewportWidth = viewportWidth; params.viewportHeight = viewportHeight;
-                params.gap = gap; params.rotation = rotation_; params.zoom = zoom; params.mode = static_cast<int>(mode);
-                pdflarge::BinWriter req; req.Pod(params);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineRender, req.data, resp)) return;
-                pdflarge::BinReader in(resp.data(), resp.size());
-                pdflarge::RenderReplyHeader hdr{};
-                if (!in.Pod(hdr) || !in.WString(result->message) || !in.Vec(result->pixels)) return;
-                if (hdr.ok) {
-                    result->kind = Result::Image;
-                    result->width = hdr.width; result->height = hdr.height; result->scale = hdr.scale;
-                    result->pageWidth = hdr.pageWidth; result->pageHeight = hdr.pageHeight;
-                    result->coordinates = hdr.coordinates; result->milliseconds = hdr.milliseconds;
-                }
-                if (revision == revision_) Send(std::move(result));
-                continue;
+            pdflarge::RenderParams params{};
+            params.viewportWidth = viewportWidth; params.viewportHeight = viewportHeight;
+            params.gap = gap; params.rotation = rotation_; params.zoom = zoom; params.mode = static_cast<int>(mode);
+            auto renderDetail = [&](const DetailRequest& detail) {
+                auto part = params;
+                part.page = detail.page; part.region = detail.region;
+                part.fullWidth = detail.fullWidth; part.fullHeight = detail.fullHeight;
+                return RenderPage(part, revision, viewVersion);
+            };
+            // Finish what is on screen before the neighbouring pages: details whose
+            // preview is ready go first, the others right after their own page.
+            for (const auto& detail : details)
+                if (std::find(requested.begin(), requested.end(), detail.page) == requested.end() && !renderDetail(detail)) return;
+            for (int page : requested) {
+                params.page = page;
+                if (!RenderPage(params, revision, viewVersion)) return;
+                for (const auto& detail : details) if (detail.page == page && !renderDetail(detail)) return;
             }
-            LARGE_INTEGER start{}, end{}, frequency{};
-            QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&start);
-            FPDF_PAGE pdfPage = LoadPage(page);
-            if (!pdfPage) { result->message = PageFailureMessage(page, PageFailure::Read); Send(std::move(result)); continue; }
-            double width = FPDF_GetPageWidth(pdfPage), height = FPDF_GetPageHeight(pdfPage);
-            if (!(width > 0 && height > 0 && std::isfinite(width) && std::isfinite(height))) {
-                FPDF_ClosePage(pdfPage); result->message = PageFailureMessage(page, PageFailure::Dimensions); Send(std::move(result)); continue;
-            }
-            double scale = zoom;
-            if (mode == ZoomMode::TwoThirds) {
-                scale = TwoThirdsScale(width, height, viewportWidth, viewportHeight, gap);
-            } else if (mode != ZoomMode::Manual || !(scale > 0)) {
-                double widthScale = std::max(100, viewportWidth - 64) / width;
-                double heightScale = viewportHeight > 0 ? std::max(100, viewportHeight - 64) / height : widthScale;
-                scale = mode == ZoomMode::FitHeight ? heightScale :
-                    mode == ZoomMode::FitPage ? std::min(widthScale, heightScale) : widthScale;
-            }
-            result->pageWidth = width; result->pageHeight = height;
-            result->coordinates = ReadPageCoordinates(pdfPage);
-            // Bound allocations before conversion to integers; never render giant pages unchecked.
-            auto target = LimitRenderSize(width, height, scale);
-            if (target.width <= 0 || target.height <= 0) {
-                FPDF_ClosePage(pdfPage); result->message = PageFailureMessage(page, PageFailure::Dimensions);
-                Send(std::move(result)); continue;
-            }
-            result->width = target.width; result->height = target.height; result->scale = target.scale;
-            result->pixels.resize(static_cast<size_t>(result->width) * result->height * 4);
-            FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(result->width, result->height, FPDFBitmap_BGRA, result->pixels.data(), result->width * 4);
-            if (bitmap) {
-                FPDFBitmap_FillRect(bitmap, 0, 0, result->width, result->height, 0xffffffff);
-                struct PauseContext { PdfWorker* worker; unsigned long long revision; } context{this, revision};
-                IFSDK_PAUSE pause{}; pause.version = 1; pause.user = &context;
-                pause.NeedToPauseNow = [](IFSDK_PAUSE* value) -> FPDF_BOOL {
-                    auto state = static_cast<PauseContext*>(value->user);
-                    return state->worker->cancelled_ || state->revision != state->worker->revision_;
-                };
-                int state = FPDF_RenderPageBitmap_Start(bitmap, pdfPage, 0, 0, result->width, result->height, 0, FPDF_ANNOT, &pause);
-                while (state == FPDF_RENDER_TOBECONTINUED && !cancelled_ && revision == revision_)
-                    state = FPDF_RenderPage_Continue(pdfPage, &pause);
-                FPDF_RenderPage_Close(pdfPage);
-                FPDFBitmap_Destroy(bitmap);
-                if (state == FPDF_RENDER_DONE) result->kind = Result::Image;
-                else result->message = PageFailureMessage(page, PageFailure::Render);
-            } else result->message = PageFailureMessage(page, PageFailure::Memory);
-            FPDF_ClosePage(pdfPage); QueryPerformanceCounter(&end);
-            result->milliseconds = 1000.0 * (end.QuadPart - start.QuadPart) / frequency.QuadPart;
-            if (revision == revision_) Send(std::move(result));
-          }
         });
         return revision;
     }
@@ -449,15 +594,14 @@ public:
                 if (!cancelled_ && document == wantedDocument_ && thumbRevision == thumbnailRevision_) Send(std::move(result));
                 return;
             }
-            FPDF_PAGE pdfPage = LoadPage(index);
+            PdfPageHandle pdfPage(LoadPage(index));
             if (!pdfPage) return;
-            double pageWidth = FPDF_GetPageWidth(pdfPage), pageHeight = FPDF_GetPageHeight(pdfPage);
-            if (!(pageWidth > 0 && pageHeight > 0 && std::isfinite(pageWidth) && std::isfinite(pageHeight))) {
-                FPDF_ClosePage(pdfPage); return;
-            }
-            double scale = std::min(std::max(1, maxWidth) / pageWidth, std::max(1, maxHeight) / pageHeight);
-            int width = std::max(1, std::min(maxWidth, static_cast<int>(std::round(pageWidth * scale))));
-            int height = std::max(1, std::min(maxHeight, static_cast<int>(std::round(pageHeight * scale))));
+            double pageWidth = FPDF_GetPageWidth(pdfPage.get()), pageHeight = FPDF_GetPageHeight(pdfPage.get());
+            if (!(pageWidth > 0 && pageHeight > 0 && std::isfinite(pageWidth) && std::isfinite(pageHeight))) return;
+            pdflarge::RenderParams params{};
+            params.thumbnail = true; params.maxWidth = maxWidth; params.maxHeight = maxHeight;
+            auto plan = pdflarge::PlanRender(params, pageWidth, pageHeight);
+            int width = plan.width, height = plan.height;
             auto result = std::make_unique<Result>();
             result->kind = Result::Thumbnail;
             result->page = index;
@@ -465,24 +609,22 @@ public:
             result->pageWidth = pageWidth; result->pageHeight = pageHeight;
             result->width = width; result->height = height;
             result->pixels.resize(static_cast<size_t>(width) * height * 4);
-            FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(width, height, FPDFBitmap_BGRA, result->pixels.data(), width * 4);
+            PdfBitmapHandle bitmap(FPDFBitmap_CreateEx(width, height, FPDFBitmap_BGRA, result->pixels.data(), width * 4));
             bool rendered = false;
             if (bitmap) {
-                FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xffffffff);
+                FPDFBitmap_FillRect(bitmap.get(), 0, 0, width, height, 0xffffffff);
                 struct PauseContext { PdfWorker* worker; unsigned long long revision; } context{this, thumbRevision};
                 IFSDK_PAUSE pause{}; pause.version = 1; pause.user = &context;
                 pause.NeedToPauseNow = [](IFSDK_PAUSE* value) -> FPDF_BOOL {
                     auto state = static_cast<PauseContext*>(value->user);
                     return state->worker->cancelled_ || state->revision != state->worker->thumbnailRevision_;
                 };
-                int state = FPDF_RenderPageBitmap_Start(bitmap, pdfPage, 0, 0, width, height, 0, FPDF_ANNOT, &pause);
+                int state = FPDF_RenderPageBitmap_Start(bitmap.get(), pdfPage.get(), 0, 0, width, height, 0, FPDF_ANNOT, &pause);
                 while (state == FPDF_RENDER_TOBECONTINUED && !cancelled_ && thumbRevision == thumbnailRevision_)
-                    state = FPDF_RenderPage_Continue(pdfPage, &pause);
-                FPDF_RenderPage_Close(pdfPage);
-                FPDFBitmap_Destroy(bitmap);
+                    state = FPDF_RenderPage_Continue(pdfPage.get(), &pause);
+                FPDF_RenderPage_Close(pdfPage.get());
                 rendered = (state == FPDF_RENDER_DONE);
             }
-            FPDF_ClosePage(pdfPage);
             if (rendered && !cancelled_ && document == wantedDocument_ && thumbRevision == thumbnailRevision_)
                 Send(std::move(result));
         }, true);
@@ -501,11 +643,10 @@ public:
             if (largeMode_) {
                 pdflarge::BinWriter req;
                 req.WString(query); req.Pod(page); req.Pod(backwards); req.Pod(continuing); req.Pod(limit); req.Pod(rotation_); req.Pod(options);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineSearch, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineSearch, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
                 int matchPage = -1, matchIndex = -1;
-                if (!in.Pod(matchPage) || !in.Pod(matchIndex) || !in.Pod(result->pageWidth) || !in.Pod(result->pageHeight) || !in.Vec(result->boxes)) return;
+                RequireReply(in.Pod(matchPage) && in.Pod(matchIndex) && in.Pod(result->pageWidth) && in.Pod(result->pageHeight) && in.Vec(result->boxes));
                 if (matchPage >= 0 && matchIndex >= 0) {
                     result->page = matchPage; result->match = matchIndex;
                     searchPage_ = matchPage; searchIndex_ = matchIndex; lastQuery_ = query; lastSearchOptions_ = options;
@@ -535,6 +676,9 @@ public:
                 if (chosen.first >= 0) break;
             }
             if (!cancelled()) Send(std::move(result));
+        }, [query, searchRevision](Result& result) {
+            result.kind = Result::Search; result.text = query; result.revision = searchRevision;
+            result.message = L"No se pudo completar la búsqueda.";
         });
         return searchRevision;
     }
@@ -589,10 +733,9 @@ public:
             result->page = index; result->text = query; result->revision = revision;
             if (largeMode_) {
                 pdflarge::BinWriter req; req.Pod(index); req.Pod(rotation_); req.WString(query); req.Pod(options);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EnginePageMatches, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EnginePageMatches, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.Vec(result->boxes)) return;
+                RequireReply(in.Vec(result->boxes));
             } else {
                 auto page = LoadPage(index); auto text = page ? FPDFText_LoadPage(page) : nullptr;
                 VisitPdfMatches(text, query, options, [&](PdfTextMatch match) {
@@ -603,6 +746,8 @@ public:
                 if (text) FPDFText_ClosePage(text); if (page) FPDF_ClosePage(page);
             }
             if (!cancelled()) Send(std::move(result));
+        }, [index, query, revision](Result& result) {
+            result.kind = Result::SearchHighlights; result.page = index; result.text = query; result.revision = revision;
         });
     }
     void TextGeometry(int page, unsigned long long document) {
@@ -611,14 +756,13 @@ public:
             auto result = std::make_unique<Result>(); result->kind = Result::Geometry; result->page = page;
             if (largeMode_) {
                 pdflarge::BinWriter req; req.Pod(page); req.Pod(rotation_);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineTextGeometry, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineTextGeometry, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.Pod(result->copyAllowed) || !in.WString(result->message) || !in.Vec(result->boxes) || !in.Vec(result->chars)) return;
+                RequireReply(in.Pod(result->copyAllowed) && in.WString(result->message) && in.Vec(result->boxes) && in.Vec(result->chars));
             } else {
                 result->copyAllowed = (FPDF_GetDocPermissions(pdf_) & 16) != 0;
-                FPDF_PAGE pdfPage = LoadPage(page);
-                FPDF_TEXTPAGE text = pdfPage ? FPDFText_LoadPage(pdfPage) : nullptr;
+                PdfPageHandle pageHandle(LoadPage(page)); auto pdfPage = pageHandle.get();
+                PdfTextHandle textHandle(pdfPage ? FPDFText_LoadPage(pdfPage) : nullptr); auto text = textHandle.get();
                 int count = text ? FPDFText_CountChars(text) : 0;
                 if (count > 200000) result->message = L"Esta página tiene demasiado texto para seleccionar.";
                 else if (count > 0) {
@@ -630,10 +774,11 @@ public:
                         result->chars[i] = static_cast<unsigned int>(FPDFText_GetUnicode(text, i));
                     }
                 }
-                if (text) FPDFText_ClosePage(text);
-                if (pdfPage) FPDF_ClosePage(pdfPage);
             }
             if (!cancelled_ && document == wantedDocument_) Send(std::move(result));
+        }, [page](Result& result) {
+            result.kind = Result::Geometry; result.page = page;
+            result.message = L"No se pudo leer el texto de la página " + std::to_wstring(page + 1) + L".";
         });
     }
     void CopyText(int firstPage, int firstChar, int lastPage, int lastChar, unsigned long long document, unsigned long long selection) {
@@ -642,15 +787,14 @@ public:
             auto result = std::make_unique<Result>(); result->kind = Result::Copied; result->revision = selection;
             if (largeMode_) {
                 pdflarge::BinWriter req; req.Pod(firstPage); req.Pod(firstChar); req.Pod(lastPage); req.Pod(lastChar); req.Pod(rotation_);
-                std::vector<unsigned char> resp;
-                if (!source_->EngineCall(pdfsource::EngineCopyText, req.data, resp)) return;
+                auto resp = CallEngine(pdfsource::EngineCopyText, req.data);
                 pdflarge::BinReader in(resp.data(), resp.size());
-                if (!in.WString(result->text) || !in.WString(result->message)) return;
+                RequireReply(in.WString(result->text) && in.WString(result->message));
             } else if (!(FPDF_GetDocPermissions(pdf_) & 16)) result->message = L"El documento no permite copiar texto con esta contraseña.";
             else {
                 for (int i = firstPage; i <= lastPage && !cancelled_ && document == wantedDocument_; ++i) {
-                    FPDF_PAGE pdfPage = LoadPage(i);
-                    FPDF_TEXTPAGE text = pdfPage ? FPDFText_LoadPage(pdfPage) : nullptr;
+                    PdfPageHandle pageHandle(LoadPage(i));
+                    PdfTextHandle textHandle(pageHandle ? FPDFText_LoadPage(pageHandle.get()) : nullptr); auto text = textHandle.get();
                     if (!text) result->message = L"No se pudo leer todo el texto seleccionado.";
                     int total = text ? FPDFText_CountChars(text) : 0;
                     int start = i == firstPage ? firstChar : 0;
@@ -665,69 +809,36 @@ public:
                             result->text.append(reinterpret_cast<wchar_t*>(buffer.data()), written - 1);
                         }
                     }
-                    if (text) FPDFText_ClosePage(text);
-                    if (pdfPage) FPDF_ClosePage(pdfPage);
                     if (!result->message.empty()) { result->text.clear(); break; }
                 }
             }
             Send(std::move(result));
+        }, [selection](Result& result) {
+            result.kind = Result::Copied; result.revision = selection; result.message = L"No se pudo copiar el texto seleccionado.";
         });
     }
     void PrintDocument(HDC dc, int first, int last, unsigned long long document) {
-        Queue([this, dc, first, last, document] {
-            auto result = std::make_unique<Result>(); result->kind = Result::Printed;
-            bool ok = !cancelled_ && HasDoc() && document == document_;
+        auto job = std::make_shared<PrintJob>();
+        job->dc = dc; job->next = first; job->last = last; job->document = document;
+        Queue([this, job = std::move(job)] {
+            bool ready = !cancelled_ && HasDoc() && job->document == document_ && job->next <= job->last;
             bool printAllowed = largeMode_ ? largePrintAllowed_ : (pdf_ && (FPDF_GetDocPermissions(pdf_) & 4) != 0);
-            if (ok && !printAllowed) {
-                DeleteDC(dc); result->message = L"El documento no permite imprimir con esta contraseña.";
-                Send(std::move(result)); return;
-            }
-            bool started = false;
-            DOCINFOW info{}; info.cbSize = sizeof(info); info.lpszDocName = L"Chucao PDF Reader";
-            if (ok) { started = StartDocW(dc, &info) > 0; ok = started; }
-            for (int index = first; ok && index <= last; ++index) {
-                if (cancelled_) { ok = false; break; }
-                int availableW = GetDeviceCaps(dc, HORZRES), availableH = GetDeviceCaps(dc, VERTRES);
-                if (largeMode_) {
-                    pdflarge::RenderParams params{};
-                    params.page = index; params.viewportWidth = availableW; params.viewportHeight = availableH;
-                    params.mode = static_cast<int>(ZoomMode::FitPage); params.rotation = 0;
-                    pdflarge::BinWriter req; req.Pod(params);
-                    std::vector<unsigned char> resp; pdflarge::RenderReplyHeader hdr{}; std::wstring msg; std::vector<unsigned char> pixels;
-                    ok = source_->EngineCall(pdfsource::EngineRender, req.data, resp);
-                    if (ok) {
-                        pdflarge::BinReader in(resp.data(), resp.size());
-                        ok = in.Pod(hdr) && in.WString(msg) && in.Vec(pixels) && hdr.ok && hdr.width > 0 && hdr.height > 0 && !pixels.empty();
-                    }
-                    if (ok) ok = StartPage(dc) > 0;
-                    if (ok) {
-                        double scale = std::min(static_cast<double>(availableW) / hdr.width, static_cast<double>(availableH) / hdr.height);
-                        int outW = std::max(1, static_cast<int>(hdr.width * scale)), outH = std::max(1, static_cast<int>(hdr.height * scale));
-                        BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-                        bi.bmiHeader.biWidth = hdr.width; bi.bmiHeader.biHeight = -hdr.height;
-                        bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-                        ok = StretchDIBits(dc, (availableW - outW) / 2, (availableH - outH) / 2, outW, outH,
-                            0, 0, hdr.width, hdr.height, pixels.data(), &bi, DIB_RGB_COLORS, SRCCOPY) > 0;
-                        if (EndPage(dc) <= 0) ok = false;
-                    }
-                    continue;
+            if (ready && !printAllowed) { FinishPrint(*job, L"El documento no permite imprimir con esta contraseña."); return; }
+            try {
+                bool ownCopy = ready && OpenPrintSource(*job);
+                DOCINFOW info{}; info.cbSize = sizeof(info); info.lpszDocName = L"Chucao PDF Reader";
+                if (ready) { job->started = StartDocW(job->dc, &info) > 0; ready = job->started; }
+                if (ready && !ownCopy) {
+                    // The file was moved, deleted or replaced after opening it. The open
+                    // document is still readable: print it now, in one go.
+                    for (; ready && job->next <= job->last; ++job->next)
+                        ready = !IoCancelled() && (largeMode_ ? PrintLargePage(*source_, job->dc, job->next) :
+                            PrintPage(PdfPageHandle(LoadPage(job->next, true)).get(), job->dc));
+                    FinishPrintedDocument(*job, ready); return;
                 }
-                FPDF_PAGE page = LoadPage(index, true);
-                if (!page) { ok = false; break; }
-                double w = FPDF_GetPageWidth(page), h = FPDF_GetPageHeight(page);
-                double scale = (w > 0 && h > 0) ? std::min(availableW / w, availableH / h) : 0;
-                ok = scale > 0 && StartPage(dc) > 0;
-                if (ok) {
-                    int outW = static_cast<int>(w * scale), outH = static_cast<int>(h * scale);
-                    ok = FPDF_RenderPage(dc, page, (availableW - outW) / 2, (availableH - outH) / 2, outW, outH, 0, FPDF_PRINTING | FPDF_ANNOT) != 0;
-                    if (EndPage(dc) <= 0) ok = false;
-                }
-                FPDF_ClosePage(page);
-            }
-            if (started) { if (ok) ok = EndDoc(dc) > 0; else AbortDoc(dc); }
-            DeleteDC(dc); result->message = ok ? L"Documento enviado a la impresora." :
-                L"No se pudo completar la impresión. Revisá la impresora y la cola de impresión.";
-            Send(std::move(result));
+            } catch (...) { ready = false; }
+            if (ready) QueuePrintPage(job);
+            else FinishPrint(*job, PrintFailureText());
         });
     }
 };

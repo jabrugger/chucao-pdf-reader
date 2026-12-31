@@ -5,25 +5,80 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Release ejecuta este mismo trabajo y publica los archivos que genera.
+  workflow_call:
+    inputs:
+      tag:
+        description: Etiqueta que se va a publicar
+        type: string
+        default: ''
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Compilar y probar
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Descargar PDFium (verificado por SHA-256)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ inputs.tag != '' && '0' || '1' }}
+      - name: Comprobar versión, fecha y novedades
+        if: inputs.tag != ''
         shell: powershell
-        run: ./scripts/setup-pdfium.ps1
-      - name: Descargar QPDF (verificado por SHA-256)
-        shell: powershell
-        run: ./scripts/setup-qpdf.ps1
-      - name: Compilar
-        shell: cmd
-        run: scripts\build.cmd
-      - name: Pruebas sin interfaz
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          # checkout guarda las etiquetas anotadas como simples; recuperar la original.
+          git fetch --force --no-tags origin "refs/tags/${env:TAG}:refs/tags/${env:TAG}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/verify-release.ps1 -Tag $env:TAG
+      - name: Descargar dependencias (verificadas por SHA-256)
         shell: powershell
         run: |
-          ./scripts/test-console.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/test-preferences.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/setup-pdfium.ps1
+          ./scripts/setup-qpdf.ps1
+          ./scripts/setup-innosetup.ps1
+      - name: Compilar
+        id: build
+        shell: cmd
+        run: scripts\build.cmd
+      - name: Pruebas de consola
+        shell: powershell
+        run: ./scripts/test-console.ps1
+      - name: Pruebas de interfaz
+        # Aunque falle la consola: así una ejecución muestra todos los problemas.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: powershell
+        run: ./scripts/test-reader.ps1
+      - name: Empaquetar
+        shell: powershell
+        run: |
+          ./scripts/package.ps1 -SkipBuild -AllowStaleDate
+          ./scripts/package-installer.ps1 -SkipPackage
+      - name: Probar el paquete
+        shell: powershell
+        run: ./scripts/test-package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chucao-dist
+          path: |
+            dist/Chucao-*-setup.exe
+            dist/Chucao-*-win-x64.zip
+            dist/Chucao-*-symbols.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Guardar informes si falla
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: informes
+          path: |
+            test-results/*.json
+            test-results/*.txt
+            test-results/*.bmp
+          retention-days: 7

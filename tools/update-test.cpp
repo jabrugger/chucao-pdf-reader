@@ -104,8 +104,10 @@ int main() {
             throw std::runtime_error("PendingUpdateStore clear failed");
         if (pendingStore.Write({L"not-a-tag", sampleFile, abcSha}) || pendingStore.Write({L"v0.2.22", sampleFile, L"short"}))
             throw std::runtime_error("PendingUpdateStore must reject invalid records");
-        if (BuildSilentInstallerArgs(L"C:\\Apps\\Chucao", L"\"C:\\a b.pdf\"").find(L"/SILENT") == std::wstring::npos ||
-            BuildSilentInstallerArgs(L"C:\\Apps\\Chucao", L"\"C:\\a b.pdf\"").find(L"/RELAUNCH=1") == std::wstring::npos)
+        auto installerArgs = BuildSilentInstallerArgs(L"C:\\Mis apps\\Chucao");
+        // Setup strips quotes inside its parameters, so no document path may travel there.
+        if (installerArgs.find(L"/SILENT") == std::wstring::npos || installerArgs.find(L"/RELAUNCH=1") == std::wstring::npos ||
+            installerArgs.find(L"/DIR=\"C:\\Mis apps\\Chucao\"") == std::wstring::npos || installerArgs.find(L"/RELAUNCHARGS") != std::wstring::npos)
             throw std::runtime_error("silent installer args mismatch");
         DeleteFileW(sampleFile.c_str());
         RemoveDirectoryW(testDir.c_str());

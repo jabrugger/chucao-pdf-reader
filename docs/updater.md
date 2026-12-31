@@ -33,17 +33,20 @@ puede activar **Descargar e instalar automáticamente**. No envía telemetría.
      - **No:** registra la actualización en `pending-update.dat`. En el próximo
        arranque de Chucao, si no hay otra instancia de `Chucao.exe` abierta,
        revalida el SHA-256, borra `pending-update.dat` para evitar bucles y
-       ejecuta el instalador silencioso (conservando los argumentos de línea de
-       comandos en `/RELAUNCHARGS`).
+       ejecuta el instalador silencioso. Los documentos pedidos en ese arranque
+       se guardan antes en `update-reopen.dat` y se abren al terminar. Hasta la
+       0.2.28 viajaban en `/RELAUNCHARGS`, donde Inno Setup quita las comillas y
+       parte las rutas con espacios; el instalador todavía acepta ese parámetro y
+       repone las comillas cuando se trata de un solo documento existente.
 - En el chequeo automático al abrir, cualquier fallo (sin red, DNS, TLS, HTTP
   404/429, timeout o respuesta inválida) es silencioso; en **Buscar ahora**, se
   informa en el diálogo si estás al día o si no se pudo comprobar.
 
 ## Requisito para publicar releases
 
-Cada release en GitHub debe adjuntar `dist/SHA256SUMS.txt` (generado
-automáticamente por `scripts/package-installer.ps1`) junto a
-`Chucao-<versión>-setup.exe` y `Chucao-<versión>-win-x64.zip`. Sin ese archivo,
+Cada release en GitHub debe adjuntar `SHA256SUMS.txt` junto a
+`Chucao-<versión>-setup.exe`. El workflow de [publicación](releasing.md) lo hace y
+publica recién cuando todos los archivos están subidos. Sin ese archivo,
 la descarga automática no ejecuta ningún binario y ofrece abrir la release en el
 navegador.
 

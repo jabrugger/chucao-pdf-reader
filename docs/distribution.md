@@ -10,20 +10,25 @@ registro, no asocia archivos y no instala servicios.
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 ```
 
-El script compila con `scripts/build.cmd`, toma la versión de `src/app-info.h` y
+El script compila con `scripts/build.cmd` (CMake), toma la versión de `src/app-info.h` y
 crea:
 
 ```text
 dist/
-  Chucao-0.2.28-win-x64/
+  Chucao-0.2.29-win-x64/
     Chucao.exe
     pdfium.dll
     LEEME.txt
     LICENSE
     THIRD-PARTY-NOTICES.md
     licenses/…
-  Chucao-0.2.28-win-x64.zip
+  Chucao-0.2.29-win-x64.zip
+  Chucao-0.2.29-symbols.zip
 ```
+
+`symbols.zip` contiene `Chucao.pdb` y `Chucao.FileReader.pdb`, que permiten leer un
+volcado de error de esa versión exacta. `scripts/test-package.ps1` comprueba que
+correspondan a los ejecutables del ZIP.
 
 `Chucao.exe` lleva el manifiesto de Windows incrustado (Common Controls v6 y
 `asInvoker`), así que no necesita ningún `Chucao.exe.manifest` externo. El
@@ -97,19 +102,15 @@ actualizar el motor (ver [pdfium-update.md](pdfium-update.md)).
 ## Instalador y publicación en GitHub
 
 `scripts/package-installer.ps1` genera el instalador con Inno Setup 7 a partir
-del paquete portable y crea `dist/SHA256SUMS.txt` con los hashes SHA-256 de
-`Chucao-<versión>-win-x64.zip` y `Chucao-<versión>-setup.exe`. Instala por
+del paquete portable y crea `dist/SHA256SUMS.txt` con los hashes SHA-256 del
+ZIP portable, los símbolos y el instalador. Instala por
 usuario, ofrece la asociación opcional de PDF y un acceso directo opcional, y
 desinstala archivos, accesos y sus entradas de asociación. El instalador no está
 firmado. Ver [installer.md](installer.md) para el detalle y las pruebas manuales
 pendientes.
 
-**Importante al publicar una release en GitHub:** subir siempre los tres assets
-juntos:
-
-- `Chucao-<versión>-win-x64.zip`
-- `Chucao-<versión>-setup.exe`
-- `SHA256SUMS.txt`
+La publicación la hace GitHub Actions al subir una etiqueta: ver
+[releasing.md](releasing.md).
 
 El actualizador automático de Chucao valida el instalador descargado contra
 `SHA256SUMS.txt` antes de ejecutarlo (ver [updater.md](updater.md)). Si una

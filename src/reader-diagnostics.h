@@ -198,6 +198,7 @@
         SaveTestImage(benchmarkReport + L".dark.bmp");
         bool savedAutoUpdate = autoUpdate;
         autoUpdate = true;
+        ok = ok && SettingsStore(settingsFile).Write(CollectSettings()); // Saved, as when Options opens.
         HWND options = CreateDialogParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this));
         ok = ok && options != nullptr;
         if (options) {
@@ -314,7 +315,8 @@
             SaveTestImage(benchmarkReport + L".options-light.bmp", options);
             SendMessageW(options, WM_COMMAND, MAKEWPARAM(IDC_SETTINGS_THEME_DARK, BN_CLICKED), 0);
             SaveTestImage(benchmarkReport + L".options-dark.bmp", options);
-            ok = ok && autoUpdate;
+            settings = SettingsStore(settingsFile).Read();
+            ok = ok && autoUpdate && settings && settings->autoUpdate && settings->dark;
             DestroyWindow(options);
         }
         autoUpdate = savedAutoUpdate;
@@ -836,6 +838,36 @@
                 image->second.image->width == width && image->second.image->height == height;
             if (!ok || fitStep == 7) { BenchmarkResult(ok); return; }
             ++fitStep; Command(RotateCmd);
+        }
+    }
+
+    // A page larger than one bitmap must grow with the zoom, sharpen the visible
+    // part and follow horizontal scrolling, then drop the detail when it fits again.
+    void CheckLargePage() {
+        if (!pages || pendingReadingState) return;
+        auto detail = details.find(page);
+        auto covered = [&] {
+            return detail != details.end() && detail->second.version == viewVersion &&
+                detail->second.image->region.Contains(RequiredDetail(VisiblePart(page))) &&
+                detail->second.image->fullWidth == layout.Width(page) && detail->second.image->fullHeight == layout.Height(page);
+        };
+        if (largePageStep == 0) {
+            largePageStep = 1; zoom = 4; zoomMode = ZoomMode::Manual; Reflow();
+            ScrollTo(layout.Top(0) + layout.Height(0) / 2, false); ScrollHorizontal(layout.MaxHorizontal(ViewWidth()) / 2, true);
+        } else if (largePageStep == 1) {
+            if (!covered()) return;
+            const auto& image = *detail->second.image;
+            if (std::abs(layout.Width(0) - 4 * image.pageWidth) > 1 || std::abs(layout.Height(0) - 4 * image.pageHeight) > 1) { BenchmarkResult(false); return; }
+            SaveTestImage(benchmarkReport + L".detail.bmp");
+            largePageStep = 2; ScrollHorizontal(layout.MaxHorizontal(ViewWidth()), true);
+        } else if (largePageStep == 2) {
+            if (!covered()) return;
+            if (detail->second.image->region.left + detail->second.image->region.width != layout.Width(0)) { BenchmarkResult(false); return; }
+            largePageStep = 3; zoom = .5; Reflow(); Render();
+        } else if (largePageStep == 3) {
+            auto image = cache.find(page);
+            if (image == cache.end() || image->second.version != viewVersion) return;
+            BenchmarkResult(details.empty() && image->second.image->width == layout.Width(page) && image->second.image->height == layout.Height(page));
         }
     }
 

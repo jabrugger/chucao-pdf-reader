@@ -220,8 +220,8 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             POINT pointer{}; GetCursorPos(&pointer); ScreenToClient(window, &pointer);
             if (pointer.y < app->ContentTop() + app->D(20)) { app->ScrollTo(app->scroll - app->D(28)); app->MoveSelection(pointer.x, pointer.y); }
             else if (pointer.y > app->ContentTop() + app->ViewHeight() - app->D(20)) { app->ScrollTo(app->scroll + app->D(28)); app->MoveSelection(pointer.x, pointer.y); }
-            if (pointer.x < app->ViewLeft() + app->D(20)) { app->ScrollHorizontal(app->horizontal - app->D(28)); app->MoveSelection(pointer.x, pointer.y); }
-            else if (pointer.x > app->ViewLeft() + app->ViewWidth() - app->D(20)) { app->ScrollHorizontal(app->horizontal + app->D(28)); app->MoveSelection(pointer.x, pointer.y); }
+            if (pointer.x < app->ViewLeft() + app->D(20)) { app->ScrollHorizontal(app->horizontal - app->D(28), true); app->MoveSelection(pointer.x, pointer.y); }
+            else if (pointer.x > app->ViewLeft() + app->ViewWidth() - app->D(20)) { app->ScrollHorizontal(app->horizontal + app->D(28), true); app->MoveSelection(pointer.x, pointer.y); }
         }
         else if (wp == 9) { KillTimer(window, 9); if (app->searchVisible) app->Search(); }
         else if (wp == 7) app->CheckOutlinePeek();
@@ -240,14 +240,16 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         if (GetKeyState(VK_CONTROL) < 0) {
             POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             POINT client = screen; ScreenToClient(window, &client);
-            app->Zoom(GET_WHEEL_DELTA_WPARAM(wp) > 0, client.x, client.y);
+            // Touchpads send many small deltas: zoom in proportion, so one notch of a
+            // wheel (120) is one step and a slow pinch stays under control.
+            app->ZoomBy(std::pow(Reader::ZoomStep, GET_WHEEL_DELTA_WPARAM(wp) / static_cast<double>(WHEEL_DELTA)), client.x, client.y);
         }
-        else if (GetKeyState(VK_SHIFT) < 0) app->ScrollHorizontal(app->horizontal - delta);
+        else if (GetKeyState(VK_SHIFT) < 0) app->ScrollHorizontal(app->horizontal - delta, true);
         else app->ScrollTo(app->scroll - delta); return 0;
     }
     case WM_MOUSEHWHEEL:
         app->pendingReadingState.reset(); ++app->linkEpoch;
-        app->ScrollHorizontal(app->horizontal + app->D(GET_WHEEL_DELTA_WPARAM(wp))); return 0;
+        app->ScrollHorizontal(app->horizontal + app->D(GET_WHEEL_DELTA_WPARAM(wp)), true); return 0;
     case WM_HSCROLL: {
         app->pendingReadingState.reset();
         ++app->linkEpoch;
@@ -259,7 +261,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         case SB_LEFT: value = 0; break; case SB_RIGHT: value = app->layout.MaxHorizontal(app->ViewWidth()); break;
         case SB_THUMBPOSITION: case SB_THUMBTRACK: value = info.nTrackPos; break;
         }
-        app->ScrollHorizontal(value); return 0;
+        app->ScrollHorizontal(value, true); return 0;
     }
     case WM_VSCROLL: {
         app->pendingReadingState.reset();
@@ -277,10 +279,14 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND: return 1;
     case WM_CLOSE:
+        if (app->printing && app->benchmarkReport.empty() &&
+            MessageBoxW(window, L"Todavía se está enviando un documento a la impresora.\n\n¿Cerrar Chucao y cancelar la impresión?",
+                L"Chucao", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return 0;
+        app->RefreshSharedSettings();
         app->SaveReadingState(); app->SaveSession(); app->SaveWindowPlacement();
         app->savedOnClose = true; DestroyWindow(window); return 0;
     case WM_ENDSESSION:
-        if (wp) { app->SaveReadingState(); app->SaveSession(); app->SaveWindowPlacement(); } return 0;
+        if (wp) { app->RefreshSharedSettings(); app->SaveReadingState(); app->SaveSession(); app->SaveWindowPlacement(); } return 0;
     case WM_PAINT: app->Paint(); return 0;
     case WM_DESTROY: {
         if (!app->savedOnClose) { app->SaveReadingState(); app->SaveWindowPlacement(); }

@@ -13,10 +13,8 @@ funcional; todavía no representa el diseño final inspirado en MarkPad.
 
 ## Compilar (Windows x64)
 
-Requiere Visual Studio con las herramientas de C++ x64 y Windows SDK (carga
-«Desarrollo para el escritorio con C++»). El script detecta la instalación con
-`vswhere`, admite un Developer Command Prompt x64 y conserva el respaldo para
-Visual Studio 2017 de la PC original.
+Requiere Visual Studio con la carga «Desarrollo para el escritorio con C++», que
+incluye el compilador x64, el Windows SDK y CMake.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/setup-pdfium.ps1
@@ -25,22 +23,15 @@ cmd /c scripts\build.cmd
 build\Chucao.exe
 ```
 
-Como alternativa, `CMakeLists.txt` compila los mismos binarios y pruebas con el
-CMake incluido en Visual Studio:
+`CMakeLists.txt` es la única definición de la compilación: `build.cmd` solo busca el
+CMake de Visual Studio y lo ejecuta en Release. Los archivos intermedios quedan en
+`build\cmake`, y los ejecutables con sus símbolos (`.pdb`), en `build\`. Después de
+compilar, `ctest --test-dir build\cmake -C Release` ejecuta las pruebas de consola.
 
-```powershell
-cmake -S . -B build\cmake-check -G "Visual Studio 18 2026" -A x64
-cmake --build build\cmake-check --config Release
-ctest --test-dir build\cmake-check -C Release
-```
-
-Elegir el generador que corresponda a la versión instalada (`Visual Studio 18
-2026`, `Visual Studio 17 2022`, etc.). La carpeta `build\cmake-check` queda dentro
-de `build/`, excluida de Git.
-
-La descarga fija PDFium `chromium/8152` para x64, sin V8, y comprueba su SHA-256.
-Los binarios proceden de la distribución comunitaria `bblanchon/pdfium-binaries`.
-El motor y sus avisos de terceros se conservan en `deps/pdfium`; no se suben al repo.
+Las versiones de PDFium, QPDF e Inno Setup, sus URL y sus SHA-256 están en
+`scripts/dependencies.json`. PDFium es `chromium/8193` para x64, sin V8, de la
+distribución comunitaria `bblanchon/pdfium-binaries`. El motor y sus avisos de
+terceros se conservan en `deps/pdfium`; no se suben al repo.
 
 ## Paquete portable
 
@@ -49,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test-package.ps1
 ```
 
-El primero compila y genera `dist/Chucao-0.2.28-win-x64.zip` con el ejecutable,
+El primero compila y genera `dist/Chucao-0.2.29-win-x64.zip` con el ejecutable,
 `pdfium.dll`, el LEEME, la licencia MIT y los avisos de PDFium y sus
 dependencias. El segundo descomprime el paquete, comprueba los archivos
 obligatorios y ejecuta el lector empaquetado contra un PDF sintético.
@@ -61,9 +52,10 @@ PDF opcional):
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
 
-Produce `dist/Chucao-0.2.28-setup.exe` y `dist/SHA256SUMS.txt` (que debe
-subirse como asset en cada release de GitHub junto al `.exe` y al `.zip` para
-habilitar la descarga e instalación automática verificada). El instalador y el
+Produce `dist/Chucao-0.2.29-setup.exe` y `dist/SHA256SUMS.txt`, que el lector usa
+para verificar la descarga automática. Las releases las compila, prueba y publica
+GitHub Actions al subir una etiqueta `vX.Y.Z`; ver
+[publicar una versión](docs/releasing.md). El instalador y el
 EXE **no están firmados**: Windows SmartScreen puede mostrar "Windows protegió
 su PC"; elegí "Más información" y "Ejecutar de todas formas" si descargaste
 Chucao desde este repositorio. Ver [distribución](docs/distribution.md),
@@ -138,6 +130,7 @@ tamaño, la posición y si la ventana estaba maximizada; ver
   Escape limpia la selección. Al arrastrar cerca de un borde la vista se desplaza.
 
 - Imprimir: Ctrl+P (diálogo de Windows, documento completo o rango de páginas).
+  Se puede seguir leyendo o cambiar de pestaña mientras se envía a la impresora.
 
 - Tema: el botón de tema abre **Opciones** (claro, oscuro o igual que el sistema);
   Ctrl+D alterna claro/oscuro directamente. La elección se recuerda en
@@ -178,7 +171,8 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 El motor se ejecuta en un hilo dedicado. Los renderizados obsoletos se cancelan en
 los puntos de pausa que ofrece PDFium; las páginas visibles tienen prioridad sobre
 la precarga de vecinas. La caché de imágenes está limitada a 96 MiB y cada render a
-12 millones de píxeles; estos límites no incluyen la memoria interna del motor.
+12 millones de píxeles; en páginas más grandes, como los planos, se agrega solo la
+zona visible a resolución completa. Estos límites no incluyen la memoria interna del motor.
 Las dimensiones de las páginas lejanas se estiman hasta visitarlas, para evitar
 recorrer el PDF completo al abrir. La geometría del texto se obtiene bajo demanda
 al seleccionar, con caché acotada. La copia respeta los permisos del PDF y usa

@@ -1,10 +1,39 @@
 # Pendientes de Chucao PDF Reader
 
-Actualizado: 2026-12-18.
+Actualizado: 2026-12-31.
 
 Lista consolidada de trabajo pendiente. Las casillas se marcan cuando el resultado
 está implementado y verificado; las validaciones manuales se registran por separado.
 El contexto de las etapas está en [roadmap.md](roadmap.md).
+
+## Release 0.2.29 — en preparación
+
+- [x] Imprimir desde una copia propia del documento, página por página: cambiar de
+  pestaña, girar o hacer zoom ya no corta el trabajo en silencio. Se informa siempre
+  el resultado y se pregunta antes de cerrar con una impresión en curso.
+- [x] Guardar solo las opciones modificadas, sobre lo último escrito en disco: una
+  ventana ya no pisa los cambios de otra.
+- [x] Conservar las rutas con espacios al instalar una actualización pendiente.
+- [x] Ampliar de verdad las páginas grandes: antes el presupuesto de píxeles limitaba
+  el tamaño en pantalla y un A0 al 400 % se veía al 122 %.
+- [x] Usar en los modos de ajuste la misma escala para el bitmap y la página cuando
+  Windows no está al 100 %; antes podían diferir y la imagen se reescalaba.
+- [x] Responder con un mensaje cuando el motor falla o falta memoria, sin cerrar la
+  aplicación ni dejar el indicador de carga girando.
+- [x] Mostrar «No se pudo cargar la página» solo en la página dañada.
+- [x] Hacer proporcional el zoom con Ctrl+rueda para los touchpads.
+- [x] Corregir en `SECURITY.md` la descripción del uso de red.
+- [x] CMake como única definición de la compilación, con runtime estático y PDB en
+  Release; `scripts/build.cmd` solo lo ejecuta.
+- [x] Publicar los símbolos de cada versión y comprobar que correspondan a sus EXE.
+- [x] PDFium `chromium/8193` y QPDF 12.4.4, con versiones y SHA-256 en
+  `scripts/dependencies.json`.
+- [x] CI con pruebas de interfaz, instalador y paquete, y publicación automática al
+  subir una etiqueta: [releasing.md](releasing.md).
+- [ ] Confirmar en GitHub la primera ejecución del CI nuevo y del workflow Release.
+- [ ] Exigir el CI para cambiar `main` (regla del repositorio en GitHub).
+- [ ] Validación manual: impresora física, touchpad real y unidades de red.
+- [ ] Volver a ejecutar `scripts/prepare-release.ps1` el día de publicación.
 
 ## Releases 0.2.28 — 2026-12-18
 
@@ -571,10 +600,9 @@ Estado revisado tras el trabajo de DS: [continuation-plan.md](continuation-plan.
   al cambiar documento, render, búsqueda o miniaturas. Reiniciar el parser tras
   una lectura abortada. Pruebas de apertura/recurso bloqueados, recuperación,
   cambio y cierre: [cancellable-source.md](cancellable-source.md).
-- [ ] Extender la cancelación de recursos a PDF mayores de 4 GiB: el ABI público
+- [x] (0.2.28) Extender la cancelación de recursos a PDF mayores de 4 GiB: el ABI público
   de archivo personalizado de PDFium usa una longitud de 32 bits en Windows.
-  Estos documentos conservan la apertura nativa; un fixture disperso verifica
-  que abran y que el índice pueda resolver `null`.
+  Estos documentos usan el motor aislado en `Chucao.FileReader.exe`.
 - [ ] Confirmar con mediciones controladas el efecto de la carga diferida de PDFium
   sobre la ventana vacía y la primera pintura.
 

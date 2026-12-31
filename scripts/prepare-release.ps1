@@ -53,4 +53,11 @@ $uiDoc = [IO.File]::ReadAllText($uiDocPath)
 $uiDoc = [Text.RegularExpressions.Regex]::Replace($uiDoc, '\*\*[0-9]+\.[0-9]+\.[0-9]+\*\* \(release [0-9]{2}/[0-9]{2}/[0-9]{4}\)', "**$Version** (release $Date)")
 [IO.File]::WriteAllText($uiDocPath, $uiDoc, $utf8NoBom)
 
+$notesPath = Join-Path $root "docs/releases/$Version.md"
+if (![IO.File]::Exists($notesPath)) {
+    [IO.Directory]::CreateDirectory((Split-Path $notesPath)) | Out-Null
+    [IO.File]::WriteAllText($notesPath, "Novedades de v${Version}:`n`n- COMPLETAR`n", $utf8NoBom)
+    Write-Host "Escribir las novedades en docs/releases/$Version.md"
+}
+
 Write-Host "Release preparada: Chucao $Version (fecha $Date, America/Buenos_Aires)"

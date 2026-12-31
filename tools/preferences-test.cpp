@@ -52,6 +52,22 @@ int wmain(int argc, wchar_t** argv) {
         Check(read && read->hasWindow && read->maximized, "maximized window flag");
         Raw(settingsFile, "ChucaoSettings 1\ntheme=dark\nwindow=oops\n"); Check(!settings.Read(), "invalid window ignored safely");
         Raw(settingsFile, "ChucaoSettings 1\ntheme=dark\nwindow=10 20 20 20 0\n"); Check(!settings.Read(), "degenerate window ignored safely");
+        // Two windows: each one saves its own change without undoing the other's.
+        AppSettings base; base.restoreSession = true; Check(settings.Write(base), "shared starting point");
+        AppSettings stale = base; // What a second window read at startup.
+        Check(settings.Update(base, [](AppSettings& value) { value.dark = true; value.restoreSession = false; }).has_value(), "first window changes options");
+        auto merged = settings.Update(stale, [](AppSettings& value) { value.hasWindow = true; value.windowRect = {10, 20, 1010, 720}; });
+        read = settings.Read();
+        Check(merged && read && read->dark && !read->restoreSession && read->hasWindow && read->windowRect.right == 1010, "closing the second window keeps the first one's options");
+        DeleteFileW(settingsFile.c_str());
+        Check(settings.Update(stale, [](AppSettings& value) { value.updatesLastCheck = 7; }).has_value(), "update without a file");
+        read = settings.Read(); Check(read && read->restoreSession && read->updatesLastCheck == 7, "missing file starts from the window's own options");
+        // Command line of a start that installs a pending update first.
+        auto reopened = SessionFromArguments({L"--theme-dark", folder + L"\\informe final.pdf", folder + L"\\b.pdf", folder + L"/INFORME FINAL.pdf"});
+        Check(reopened.paths.size() == 2 && reopened.active == 0, "arguments: switches skipped, repeated document activates its tab");
+        Check(sessions.Write(reopened) && sessions.Read().paths.size() == 2 &&
+            sessions.Read().paths[0] == ReadingStateStore::NormalizePath(folder + L"\\informe final.pdf"), "paths with spaces survive the update");
+        Check(SessionFromArguments({}).paths.empty(), "no documents, no session");
         SavedSession session{{folder + L"\\lectura-café.pdf", folder + L"\\漢字.pdf"}, 1};
         Check(sessions.Write(session), "save Unicode session"); auto saved = sessions.Read();
         Check(saved.paths.size() == 2 && saved.active == 1 && saved.paths[1] == ReadingStateStore::NormalizePath(session.paths[1]), "paths, order and active tab round trip");
