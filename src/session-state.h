@@ -3,6 +3,25 @@
 #include <iomanip>
 
 struct SavedSession { std::vector<std::wstring> paths; int active = 0; };
+// Documents named on the command line, in the same order and with the same active
+// tab as opening them one by one. Used to reopen them after a pending update.
+inline SavedSession SessionFromArguments(const std::vector<std::wstring>& arguments) {
+    SavedSession session;
+    for (const auto& argument : arguments) {
+        if (argument == L"--theme-dark" || argument == L"--force-highcontrast") continue;
+        auto path = ReadingStateStore::NormalizePath(argument);
+        if (path.empty()) continue;
+        int found = -1;
+        for (size_t i = 0; i < session.paths.size(); ++i)
+            if (CompareStringOrdinal(session.paths[i].c_str(), -1, path.c_str(), -1, TRUE) == CSTR_EQUAL) found = static_cast<int>(i);
+        if (found < 0) {
+            if (session.paths.size() >= 64) continue;
+            session.paths.push_back(std::move(path)); found = static_cast<int>(session.paths.size()) - 1;
+        }
+        session.active = found;
+    }
+    return session;
+}
 class SessionStore {
     std::wstring filename_;
     static std::string Encode(const std::wstring& value) {

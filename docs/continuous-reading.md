@@ -12,6 +12,8 @@
   descubrir nuevas dimensiones; se conserva el ancla de lectura durante el ajuste.
 - Se dibujan primero las páginas visibles y luego las vecinas. Las imágenes se
   conservan en una caché de 96 MiB, con máximo de 12 millones de píxeles por bitmap.
+  Las páginas más grandes que eso (planos A0/A3 con mucho zoom) agregan la zona visible
+  a resolución completa, que se descarta al alejarse o salir de pantalla.
   El límite no incluye documentos, fuentes o buffers internos de PDFium ni el buffer
   de pintura de la ventana. El worker puede tener un bitmap adicional en preparación.
 - Al hacer zoom o cambiar el ancho se conserva página y fracción vertical. Se muestra

@@ -527,22 +527,15 @@ void CleanupOldInstallers(const std::wstring& updatesDir, const std::wstring& ke
     ::FindClose(handle);
 }
 
-std::wstring BuildSilentInstallerArgs(const std::wstring& installDir, const std::wstring& relaunchArgs = {}) {
-    std::wstring args = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=\"" + installDir + L"\" /RELAUNCH=1";
-    if (!relaunchArgs.empty()) {
-        std::wstring escaped;
-        for (wchar_t c : relaunchArgs) {
-            if (c == L'"') escaped += L"\"\"";
-            else escaped += c;
-        }
-        args += L" /RELAUNCHARGS=\"" + escaped + L"\"";
-    }
-    return args;
+// Documents to reopen travel in update-reopen.dat, never here: Inno Setup removes
+// the quotes inside a parameter, which splits every path that contains a space.
+std::wstring BuildSilentInstallerArgs(const std::wstring& installDir) {
+    return L"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=\"" + installDir + L"\" /RELAUNCH=1";
 }
 
-bool LaunchSilentInstaller(const std::wstring& installerPath, const std::wstring& installDir, const std::wstring& relaunchArgs = {}) {
+bool LaunchSilentInstaller(const std::wstring& installerPath, const std::wstring& installDir) {
     if (installerPath.empty() || installDir.empty()) return false;
-    std::wstring cmd = L"\"" + installerPath + L"\" " + BuildSilentInstallerArgs(installDir, relaunchArgs);
+    std::wstring cmd = L"\"" + installerPath + L"\" " + BuildSilentInstallerArgs(installDir);
     STARTUPINFOW si{}; si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(installerPath.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, installDir.c_str(), &si, &pi))

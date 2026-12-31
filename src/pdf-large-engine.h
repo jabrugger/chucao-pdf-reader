@@ -96,7 +96,33 @@ struct RenderParams {
     int mode = 0;
     bool thumbnail = false;
     int maxWidth = 0, maxHeight = 0;
+    bool print = false; // full budget instead of the on-screen preview of large pages
+    // Visible part of a page laid out at fullWidth x fullHeight; empty: whole page.
+    PixelRect region;
+    int fullWidth = 0, fullHeight = 0;
 };
+
+// Bitmap to allocate and where the whole page falls on it. Used by the worker and
+// by the isolated engine, so both draw the same pixels for the same request.
+struct RenderPlan { int width = 0, height = 0, left = 0, top = 0, fullWidth = 0, fullHeight = 0; double scale = 0; };
+inline RenderPlan PlanRender(const RenderParams& p, double pageWidth, double pageHeight) {
+    RenderPlan plan;
+    if (p.thumbnail) {
+        plan.scale = std::min(std::max(1, p.maxWidth) / pageWidth, std::max(1, p.maxHeight) / pageHeight);
+        plan.width = std::max(1, std::min(p.maxWidth, static_cast<int>(std::round(pageWidth * plan.scale))));
+        plan.height = std::max(1, std::min(p.maxHeight, static_cast<int>(std::round(pageHeight * plan.scale))));
+    } else if (!p.region.Empty()) {
+        if (!PixelRect{0, 0, p.fullWidth, p.fullHeight}.Contains(p.region) || p.region.width > RenderSideLimit ||
+            static_cast<double>(p.region.width) * p.region.height > DetailPixelLimit) return {};
+        return {p.region.width, p.region.height, -p.region.left, -p.region.top, p.fullWidth, p.fullHeight, p.fullWidth / pageWidth};
+    } else {
+        double scale = PageScale(pageWidth, pageHeight, p.viewportWidth, p.viewportHeight, p.zoom, static_cast<ZoomMode>(p.mode), p.gap);
+        auto target = p.print ? LimitRenderSize(pageWidth, pageHeight, scale) : ScreenRenderSize(pageWidth, pageHeight, scale);
+        plan.width = target.width; plan.height = target.height; plan.scale = target.scale;
+    }
+    plan.fullWidth = plan.width; plan.fullHeight = plan.height;
+    return plan;
+}
 
 struct RenderReplyHeader {
     bool ok = false;
@@ -188,39 +214,20 @@ public:
             out.Pod(header); out.WString(message); out.Vec(pixels); return;
         }
         header.pageWidth = width; header.pageHeight = height;
-        int outW = 0, outH = 0;
-        double outScale = 1;
-        if (p.thumbnail) {
-            double scale = std::min(std::max(1, p.maxWidth) / width, std::max(1, p.maxHeight) / height);
-            outW = std::max(1, std::min(p.maxWidth, static_cast<int>(std::round(width * scale))));
-            outH = std::max(1, std::min(p.maxHeight, static_cast<int>(std::round(height * scale))));
-            outScale = scale;
-        } else {
-            double scale = p.zoom;
-            auto mode = static_cast<ZoomMode>(p.mode);
-            if (mode == ZoomMode::TwoThirds) {
-                scale = TwoThirdsScale(width, height, p.viewportWidth, p.viewportHeight, p.gap);
-            } else if (mode != ZoomMode::Manual || !(scale > 0)) {
-                double widthScale = std::max(100, p.viewportWidth - 64) / width;
-                double heightScale = p.viewportHeight > 0 ? std::max(100, p.viewportHeight - 64) / height : widthScale;
-                scale = mode == ZoomMode::FitHeight ? heightScale :
-                    mode == ZoomMode::FitPage ? std::min(widthScale, heightScale) : widthScale;
-            }
-            header.coordinates = ReadPageCoordinates(pdfPage);
-            auto target = LimitRenderSize(width, height, scale);
-            outW = target.width; outH = target.height; outScale = target.scale;
-        }
+        auto plan = PlanRender(p, width, height);
+        int outW = plan.width, outH = plan.height;
+        if (!p.thumbnail) header.coordinates = ReadPageCoordinates(pdfPage);
         if (outW <= 0 || outH <= 0) {
             FPDF_ClosePage(pdfPage);
             message = PageFailureMessage(p.page, PageFailure::Dimensions);
             out.Pod(header); out.WString(message); out.Vec(pixels); return;
         }
-        header.width = outW; header.height = outH; header.scale = outScale;
+        header.width = outW; header.height = outH; header.scale = plan.scale;
         pixels.resize(static_cast<size_t>(outW) * outH * 4);
         FPDF_BITMAP bitmap = FPDFBitmap_CreateEx(outW, outH, FPDFBitmap_BGRA, pixels.data(), outW * 4);
         if (bitmap) {
             FPDFBitmap_FillRect(bitmap, 0, 0, outW, outH, 0xffffffff);
-            FPDF_RenderPageBitmap(bitmap, pdfPage, 0, 0, outW, outH, 0, FPDF_ANNOT);
+            FPDF_RenderPageBitmap(bitmap, pdfPage, plan.left, plan.top, plan.fullWidth, plan.fullHeight, 0, FPDF_ANNOT);
             FPDFBitmap_Destroy(bitmap);
             header.ok = true;
         } else {

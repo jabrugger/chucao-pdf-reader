@@ -115,6 +115,8 @@ public:
     bool rapidTest = false;
     int rapidPages = 0;
     bool fitTest = false;
+    bool largePageTest = false;
+    int largePageStep = 0;
     double fitOriginalWidth = 0, fitOriginalHeight = 0;
     int fitStep = 0;
     bool tabsTest = false;
@@ -140,6 +142,12 @@ public:
     double renderZoom = -1;
     ZoomMode renderMode = ZoomMode::FitWidth;
     size_t cacheBytes = 0;
+    // Visible part of pages too large for one bitmap, at full resolution. The page
+    // in `cache` stays underneath as a preview while a detail is on its way.
+    struct DetailView { std::unique_ptr<Result> image; unsigned long long version = 0; };
+    std::map<int, DetailView> details;
+    std::map<int, PixelRect> pendingDetails; // asked for in the current batch
+    std::set<int> failedPages;
     static constexpr size_t CacheLimit = 96u * 1024u * 1024u;
     unsigned long long document = 0, revision = 0;
     int page = 0, pages = 0;
@@ -148,6 +156,7 @@ public:
     double zoom = 0;
     ZoomMode zoomMode = ZoomMode::FitWidth;
     bool searching = false, printing = false;
+    std::wstring printingName;
     int rotation = 0, testRotation = 0;
     struct TextPoint { int page = 0; double x = 0, y = 0; };
     struct Endpoint { int page = 0, character = -1; };
@@ -777,7 +786,21 @@ public:
     void SaveWindowPlacement() {
         if (fullscreen) return;
         if (!settingsEnabled || !ConfigureSettings()) return;
-        SettingsStore(settingsFile).Write(CollectSettings());
+        auto current = CollectSettings();
+        SettingsStore(settingsFile).Update(current, [&](AppSettings& value) {
+            if (!current.hasWindow) return;
+            value.hasWindow = true; value.windowRect = current.windowRect; value.maximized = current.maximized;
+        });
+    }
+    // Another window may have changed the options since this one read them. The
+    // theme is left alone: it only changes here when the user picks it here.
+    void RefreshSharedSettings() {
+        if (!settingsEnabled || !ConfigureSettings()) return;
+        auto settings = SettingsStore(settingsFile).Read();
+        if (!settings) return;
+        restoreLastSession = settings->restoreSession; autoShowOutline = settings->autoShowOutline;
+        checkUpdates = settings->checkUpdates; autoUpdate = settings->autoUpdate;
+        updatesLastCheck = settings->updatesLastCheck;
     }
     bool PrepareWindowPlacement() {
         if (!settingsEnabled || !ConfigureSettings()) return false;
@@ -816,7 +839,9 @@ public:
         if (outlineWindow) DisableOwnerDrawThemes(outlineWindow);
         if (outlineTree) StyleOutline();
         StyleNativeBars();
-        if (persist && ConfigureSettings()) SettingsStore(settingsFile).Write(CollectSettings());
+        if (persist && ConfigureSettings()) SettingsStore(settingsFile).Update(CollectSettings(), [&](AppSettings& value) {
+            value.dark = darkTheme; value.followSystem = followSystemTheme;
+        });
         if (windowWasVisible) {
             SendMessageW(window, WM_SETREDRAW, TRUE, 0);
             RefreshWindowCaption(window);
@@ -881,14 +906,17 @@ public:
         return updateChecks->Start(download, download ? UpdatesDir() : L"");
     }
     void StartUpdateCheck() {
-        if (!checkUpdates || !IsWindow(window) || !benchmarkReport.empty()) return;
+        if (!IsWindow(window) || !benchmarkReport.empty()) return;
+        RefreshSharedSettings();
+        if (!checkUpdates) return;
         // At most one check per day: remember when it was attempted. A saved time in
         // the future (clock rollback) is ignored so the check is not blocked.
         long long now = std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         if (updatesLastCheck > 0 && updatesLastCheck <= now && now - updatesLastCheck < 24 * 60 * 60) return;
         updatesLastCheck = now;
-        if (ConfigureSettings()) SettingsStore(settingsFile).Write(CollectSettings());
+        if (ConfigureSettings()) SettingsStore(settingsFile).Update(CollectSettings(),
+            [&](AppSettings& value) { value.updatesLastCheck = now; });
         automaticUpdateTicket = BeginUpdateCheck(true);
         SetTimer(window, 11, 100, nullptr);
     }
@@ -1344,7 +1372,7 @@ public:
         SetWindowTextW(statusBar, status.c_str());
         NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, statusBar, OBJID_CLIENT, CHILDID_SELF);
     }
-    bool IsLoading() const { return !loadingFailed && (openingDocument || (pages > 0 && !viewReady)); }
+    bool IsLoading() const { return !loadingFailed && (openingDocument || (pages > 0 && !viewReady && failedPages.empty())); }
     void UpdateLoadingAnimation() {
         bool loading = IsLoading();
         if (loading && !loadingTimer) { SetTimer(window, 5, 40, nullptr); loadingTimer = true; }
@@ -1401,6 +1429,7 @@ public:
         rotation = value; worker->SetRotation(rotation, document);
         ++viewVersion; ++linkEpoch; ++selectionRevision;
         cache.clear(); cacheBytes = 0; planned.clear(); pageCoordinates.clear();
+        details.clear(); pendingDetails.clear(); failedPages.clear();
         EndSelection(); ClearSelection(); textPages.clear(); textPageChars.clear(); pendingText.clear();
         pageLinks.clear(); pendingLinks.clear(); linkHistory.clear();
         ClearSearchState(true);
@@ -1520,7 +1549,7 @@ public:
         zoomMode = previous.mode;
         Reflow();
         ScrollTo(layout.Top(previous.page) + static_cast<std::int64_t>(previous.fraction * layout.Height(previous.page)));
-        ScrollHorizontal(static_cast<int>(layout.Left(previous.page, ViewWidth()) + previous.horizontal * layout.Width(previous.page) - ViewWidth() / 2.0));
+        ScrollHorizontal(static_cast<int>(layout.Left(previous.page, ViewWidth()) + previous.horizontal * layout.Width(previous.page) - ViewWidth() / 2.0), true);
         PageStatus();
     }
     void BeginSelection(int x, int y) {
@@ -1656,12 +1685,13 @@ public:
     int ViewHeight() const { RECT rc{}; GetClientRect(window, &rc); return std::max<int>(1, rc.bottom - ContentTop() - FooterPixels() - (searchVisible ? D(44) : 0)); }
     int ViewWidth() const { RECT rc{}; GetClientRect(window, &rc); return std::max<int>(1, rc.right - ViewLeft()); }
     std::int64_t MaxScroll() const { return std::max<std::int64_t>(0, layout.Total() - ViewHeight()); }
-    void ScrollHorizontal(int value) {
+    void ScrollHorizontal(int value, bool request = false) {
         horizontal = std::max(0, std::min(value, layout.MaxHorizontal(ViewWidth())));
         SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL};
         info.nMax = layout.HorizontalExtent(ViewWidth()) - 1;
         info.nPage = ViewWidth(); info.nPos = horizontal;
         SetScrollInfo(window, SB_HORZ, &info, TRUE); Redraw();
+        if (request) Render(); // Only large pages need it: the rest are already complete.
     }
     void PageStatus() {
         if (pages) status = L"Página " + std::to_wstring(page + 1) + L" de " + std::to_wstring(pages);
@@ -1721,6 +1751,23 @@ public:
             cacheBytes -= victim->second.image->pixels.size(); cache.erase(victim);
         }
     }
+    // Part of an oversize page that is on screen, in the pixels of its layout. Empty
+    // for normal pages, whose single bitmap is already exact.
+    PixelRect VisiblePart(int index) const {
+        if (!layout.Oversize(index) || !layout.Known(index)) return {};
+        int left = std::max(0, -layout.Left(index, ViewWidth(), horizontal));
+        int right = std::min(layout.Width(index), ViewWidth() - layout.Left(index, ViewWidth(), horizontal));
+        int top = static_cast<int>(std::max<std::int64_t>(0, scroll - layout.Top(index)));
+        int bottom = static_cast<int>(std::min<std::int64_t>(layout.Height(index), scroll + ViewHeight() - layout.Top(index)));
+        return {left, top, right - left, bottom - top};
+    }
+    // The preview of an oversize page does not depend on the zoom: keep it, so each
+    // zoom step only renders what is on screen.
+    bool PreviewStillServes(int index, const Result& image) const {
+        if (!layout.Oversize(index) || !layout.Known(index)) return false;
+        auto preview = ScreenRenderSize(layout.PageWidth(index), layout.PageHeight(index), layout.Scale(index));
+        return image.width >= preview.width && image.height >= preview.height;
+    }
     void Render() {
         KillTimer(window, 1); // An immediate render supersedes a pending resize render.
         if (!pages) return;
@@ -1736,16 +1783,37 @@ public:
             if (first > 0) wanted.push_back(first - 1);
         }
         RequestSearchHighlights();
-        if (wanted == planned && plannedVersion == viewVersion) return;
+        bool sameView = plannedVersion == viewVersion;
+        if (!sameView) pendingDetails.clear();
+        for (auto i = details.begin(); i != details.end();) {
+            if (i->first < first || i->first > last || !layout.Oversize(i->first)) i = details.erase(i); else ++i;
+        }
+        std::vector<DetailRequest> missingDetails;
+        bool newDetail = false;
+        for (int i = first; i <= last; ++i) {
+            auto required = RequiredDetail(VisiblePart(i));
+            if (required.Empty()) continue;
+            auto found = details.find(i);
+            if (found != details.end() && found->second.version == viewVersion && found->second.image->region.Contains(required)) continue;
+            auto pending = pendingDetails.find(i);
+            if (pending == pendingDetails.end() || !pending->second.Contains(required)) newDetail = true;
+            missingDetails.push_back({i, DetailRegion(required, layout.Width(i), layout.Height(i)), layout.Width(i), layout.Height(i)});
+        }
+        if (wanted == planned && sameView && !newDetail) return;
         planned = wanted; plannedVersion = viewVersion;
         std::vector<int> missing;
         for (int i : wanted) {
             auto found = cache.find(i);
-            if (found != cache.end()) found->second.used = ++useClock;
+            if (found != cache.end()) {
+                found->second.used = ++useClock;
+                if (PreviewStillServes(i, *found->second.image)) found->second.version = viewVersion;
+            }
             if (found == cache.end() || found->second.version != viewVersion) missing.push_back(i);
         }
         // Even an empty batch cancels work from a view that is no longer visible.
-        revision = worker->Render(std::move(missing), width, height, zoom, zoomMode, PageGap(), document, viewVersion);
+        pendingDetails.clear();
+        for (const auto& detail : missingDetails) pendingDetails[detail.page] = detail.region;
+        revision = worker->Render(std::move(missing), width, height, zoom, zoomMode, PageGap(), document, viewVersion, std::move(missingDetails));
         Redraw();
     }
     void ResetDocument(const std::wstring& file) {
@@ -1760,10 +1828,10 @@ public:
         if (HWND clear = outlineWindow ? GetDlgItem(outlineWindow, OutlineFilterClear) : nullptr)
             ShowWindow(clear, SW_HIDE);
         outline = {}; pageCoordinates.clear(); outlineLoaded = outlinePending = false; PopulateOutline();
-        EndSelection(); ClearSelection(); textPages.clear(); pendingText.clear(); ClearSearchState(true); ClearThumbnails(false);
+        EndSelection(); ClearSelection(); textPages.clear(); textPageChars.clear(); pendingText.clear(); pendingMultiClick = {}; ClearSearchState(true); ClearThumbnails(false);
         path = file; ++document; pages = 0; canCopy = canPrint = false; page = 0; scroll = 0; horizontal = 0; zoom = 0;
         zoomMode = ZoomMode::FitWidth; rotation = 0; searching = false;
-        cache.clear(); cacheBytes = 0; layout.Reset(0); layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
+        cache.clear(); cacheBytes = 0; details.clear(); pendingDetails.clear(); failedPages.clear(); layout.Reset(0); layout.Rebuild(ViewWidth(), ViewHeight(), zoom, zoomMode, PageGap());
         planned.clear(); renderWidth = renderHeight = 0; renderZoom = -1; renderMode = ZoomMode::FitWidth; ++viewVersion;
         ScrollHorizontal(0);
         ArrangeChrome();
@@ -1939,7 +2007,8 @@ public:
         searchRevision = worker->Search(value, page, document, backwards, searchOptions);
     }
     void PrintFile() {
-        if (!pages || printing) return;
+        if (!pages) return;
+        if (printing) { status = L"Todavía se está imprimiendo «" + printingName + L"»."; Redraw(); return; }
         if (!canPrint) { status = L"El documento no permite imprimir con esta contraseña."; Redraw(); return; }
         PRINTDLGW pd{}; pd.lStructSize = sizeof(pd); pd.hwndOwner = window;
         pd.Flags = PD_RETURNDC | PD_NOSELECTION | PD_USEDEVMODECOPIESANDCOLLATE;
@@ -1949,7 +2018,7 @@ public:
             int first = pd.Flags & PD_PAGENUMS ? pd.nFromPage - 1 : 0;
             int last = pd.Flags & PD_PAGENUMS ? pd.nToPage - 1 : pages - 1;
             if (first >= 0 && last >= first && last < pages) {
-                printing = true; status = L"Preparando impresión…"; Redraw();
+                printing = true; printingName = TabTitle(path); status = L"Preparando impresión…"; Redraw();
                 worker->PrintDocument(pd.hDC, first, last, document);
             } else { DeleteDC(pd.hDC); MessageBoxW(window, L"El rango de páginas no es válido.", L"Chucao", MB_OK | MB_ICONWARNING); }
         }
@@ -1960,8 +2029,10 @@ public:
     // point under the anchor stays under the same pixel after the zoom; without
     // one the view keeps the existing top/center anchoring from Reflow, exactly
     // as the +/− buttons and the +/− keys always did.
-    void Zoom(bool larger, int anchorX = -1, int anchorY = -1) {
-        if (!pages) return;
+    static constexpr double ZoomStep = 1.2;
+    void Zoom(bool larger, int anchorX = -1, int anchorY = -1) { ZoomBy(larger ? ZoomStep : 1 / ZoomStep, anchorX, anchorY); }
+    void ZoomBy(double factor, int anchorX = -1, int anchorY = -1) {
+        if (!pages || !(factor > 0) || factor == 1) return;
         // Any manual zoom leaves the fit modes and uses the current effective scale.
         if (zoomMode != ZoomMode::Manual) {
             zoom = pages ? layout.Scale(page) : 0;
@@ -1985,7 +2056,7 @@ public:
                 fx = (cx - layout.Left(anchorPage, ViewWidth(), horizontal)) / static_cast<double>(layout.Width(anchorPage));
             }
         }
-        zoom = std::max(0.25, std::min(4.0, zoom * (larger ? 1.2 : 1 / 1.2)));
+        zoom = std::max(0.25, std::min(4.0, zoom * factor));
         Reflow();
         if (anchorPage >= 0) {
             // Re-anchor: keep the same page and fractions under the pointer.
@@ -2047,6 +2118,7 @@ public:
         case Print: PrintFile(); break;
         case OutlineFilterClear: ClearOutlineFilterText(); if (outlineFilter) SetFocus(outlineFilter); break;
         case Theme:
+            RefreshSharedSettings();
             if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_SETTINGS), window, SettingsProc, reinterpret_cast<LPARAM>(this)) == -1)
                 MessageBoxW(window, L"No se pudieron abrir las opciones. Reiniciá Chucao e intentá de nuevo.",
                     L"Chucao", MB_OK | MB_ICONWARNING);
@@ -2065,9 +2137,19 @@ public:
         }
     }
     void Receive(std::unique_ptr<Result> result) {
-        if (result->kind == Result::Printed) printing = false;
+        if (result->kind == Result::Printed) {
+            // Printing goes on while another tab is open: always report how it ended.
+            printing = false;
+            status = result->document == document || printingName.empty() ? result->message : printingName + L": " + result->message;
+            Redraw();
+            if (passwordTest && passwordStage == 10) {
+                if (result->message != L"El documento no permite imprimir con esta contraseña.") BenchmarkResult(false);
+                else { ++passwordChecks; passwordStage = 11; BenchmarkResult(true); }
+            }
+            return;
+        }
         if (result->document != document) return;
-        if (result->rotation != rotation && (result->kind == Result::Image || result->kind == Result::Search ||
+        if (result->rotation != rotation && (result->kind == Result::Image || result->kind == Result::Detail || result->kind == Result::Search ||
             result->kind == Result::SearchHighlights || result->kind == Result::Thumbnail ||
             result->kind == Result::Geometry || result->kind == Result::LinksReady ||
             result->kind == Result::LinkFollowed || result->kind == Result::OutlineFollowed)) return;
@@ -2103,6 +2185,7 @@ public:
             outlinePending = false; outlineLoaded = true; outline = std::move(result->outline); PopulateOutline();
             if (outlineAutoShow) { outlinePinned = !outline.entries.empty(); outlinePeek = false; }
             ArrangeChrome(); Render();
+            if (!result->message.empty()) { status = result->message; Redraw(); }
             if (outlineFilterTest) CheckOutlineFilter();
             else if (interfaceTest) CheckInterface();
             else if (outlineTest) CheckOutline();
@@ -2149,9 +2232,10 @@ public:
                 bool centered = target.view == PDFDEST_VIEW_FIT || target.view == PDFDEST_VIEW_FITB || target.view == PDFDEST_VIEW_FITBH;
                 if (target.retainedPosition || !target.preserveX)
                     ScrollHorizontal(static_cast<int>(layout.Left(target.page, ViewWidth()) +
-                        (centered ? layout.Width(target.page) / 2.0 - ViewWidth() / 2.0 : target.x * layout.Width(target.page) - PageGap())));
+                        (centered ? layout.Width(target.page) / 2.0 - ViewWidth() / 2.0 : target.x * layout.Width(target.page) - PageGap())), true);
                 PageStatus();
-            } else if (!result->linkTarget.webUrl.empty()) OpenWebLink(result->linkTarget.webUrl);
+            } else if (!result->message.empty()) { status = result->message; Redraw(); }
+            else if (!result->linkTarget.webUrl.empty()) OpenWebLink(result->linkTarget.webUrl);
             else if (result->linkTarget.hit) {
                 status = result->kind == Result::OutlineFollowed ? L"No se pudo acceder al destino de esta entrada del índice." :
                     L"Este enlace no es compatible. Se admiten destinos internos y direcciones HTTP/HTTPS.";
@@ -2177,6 +2261,7 @@ public:
                 if (entry.image) cacheBytes -= entry.image->pixels.size();
                 cacheBytes += result->pixels.size(); entry = {std::move(result), viewVersion, ++useClock};
                 if (!pendingReadingState) viewReady = true;
+                loadingFailed = false; failedPages.erase(index);
                 ScrollTo(scroll, false); TrimCache(); Render();
                 if (startupTest && startupStage == 0) {
                     startupStage = 1; startupPage = index; startupRenderMs = renderMilliseconds;
@@ -2197,6 +2282,7 @@ public:
                 else if (tabsTest) CheckTabsImage();
                 else if (thumbnailStressTest) CheckThumbnailStress();
                 else if (fitTest) CheckFit();
+                else if (largePageTest) CheckLargePage();
                 else if (textTest) CheckText(Result::Image);
                 else if (navigationTest) { PostMessageW(window, WM_TIMER, 3, 0); }
                 else if (interfaceTest) { /* Wait for the outline and search diagnostics. */ }
@@ -2236,15 +2322,17 @@ public:
                 searchPage = result->page; searchMatch = result->match; searchBoxes = std::move(result->boxes);
                 double top = searchBoxes.empty() ? 0 : searchBoxes.front().top;
                 ScrollTo(layout.Top(searchPage) + static_cast<std::int64_t>(top * layout.Height(searchPage)) - ViewHeight() / 3);
-                if (!searchBoxes.empty()) ScrollHorizontal(static_cast<int>(layout.Left(searchPage, ViewWidth()) + searchBoxes.front().left * layout.Width(searchPage) - ViewWidth() / 3.0));
+                if (!searchBoxes.empty()) ScrollHorizontal(static_cast<int>(layout.Left(searchPage, ViewWidth()) + searchBoxes.front().left * layout.Width(searchPage) - ViewWidth() / 3.0), true);
                 status = L"Coincidencia en página " + std::to_wstring(result->page + 1) + L". F3: siguiente.";
                 UpdateSearchFeedback();
                 if (worker) worker->CountMatches(result->text, searchOptions, document, searchRevision, searchPage, searchMatch);
                 if (searchOptions.highlightAll) RequestSearchHighlights();
             } else {
-                searchTotal = 0; searchOrdinal = 0; searchCountComplete = true;
+                bool failed = !result->message.empty(); // Not the same as finding nothing.
+                searchTotal = failed ? -1 : 0; searchOrdinal = 0; searchCountComplete = !failed;
                 searchHighlights.clear(); pendingSearchHighlights.clear();
-                status = L"No se encontró el texto."; SetWindowTextW(findFeedback, L"Sin resultados");
+                status = failed ? result->message : L"No se encontró el texto.";
+                SetWindowTextW(findFeedback, failed ? L"" : L"Sin resultados");
             }
             Redraw(); CheckText(Result::Search); if (interfaceTest) CheckInterface(true); break;
         case Result::SearchCount:
@@ -2324,15 +2412,23 @@ public:
             if (!result->message.empty()) { status = result->message; Redraw(); }
             else SetClipboardText(result->text);
             break;
-        case Result::Printed:
-            status = result->message; Redraw();
-            if (passwordTest && passwordStage == 10) {
-                if (result->message != L"El documento no permite imprimir con esta contraseña.") BenchmarkResult(false);
-                else { ++passwordChecks; passwordStage = 11; BenchmarkResult(true); }
+        case Result::Detail:
+            if (result->viewVersion != viewVersion || !layout.Oversize(result->page)) break;
+            if (result->pixels.empty()) { status = result->message; Redraw(); break; }
+            {
+                int index = result->page;
+                // A newer region may already be on its way; do not ask for it twice.
+                auto pending = pendingDetails.find(index);
+                if (pending != pendingDetails.end() && result->region.Contains(pending->second)) pendingDetails.erase(pending);
+                details[index] = {std::move(result), viewVersion};
+                Render(); Redraw();
+                if (largePageTest) CheckLargePage();
             }
             break;
         case Result::Failure: {
-            openingDocument = false; loadingFailed = true;
+            openingDocument = false;
+            // A damaged page says nothing about the rest of the document.
+            if (result->revision) failedPages.insert(result->page); else loadingFailed = true;
             ArrangeHome();
             auto slash = path.find_last_of(L"\\/");
             auto name = path.substr(slash == std::wstring::npos ? 0 : slash + 1);
@@ -2579,6 +2675,17 @@ public:
                     info.bmiHeader.biWidth = image->width; info.bmiHeader.biHeight = -image->height;
                     info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
                     StretchDIBits(dc, x, y, width, height, 0, 0, image->width, image->height, image->pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+                    auto detail = details.find(i);
+                    if (detail != details.end() && layout.Oversize(i)) {
+                        // Exact at the current zoom; scaled for an instant after changing it.
+                        const auto& sharp = *detail->second.image;
+                        auto across = [&](int value) { return x + static_cast<int>(static_cast<std::int64_t>(value) * width / sharp.fullWidth); };
+                        auto down = [&](int value) { return y + static_cast<int>(static_cast<std::int64_t>(value) * height / sharp.fullHeight); };
+                        int left = across(sharp.region.left), top = down(sharp.region.top);
+                        info.bmiHeader.biWidth = sharp.width; info.bmiHeader.biHeight = -sharp.height;
+                        StretchDIBits(dc, left, top, across(sharp.region.left + sharp.width) - left, down(sharp.region.top + sharp.height) - top,
+                            0, 0, sharp.width, sharp.height, sharp.pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+                    }
                     Endpoint selectionFirst, selectionLast;
                     auto text = textPages.find(i);
                     bool selectingHere = text != textPages.end() && SelectionRange(selectionFirst, selectionLast) && i >= selectionFirst.page && i <= selectionLast.page;
@@ -2593,7 +2700,7 @@ public:
                         Highlight(dc, x, y, width, height, SelectionBoxes(text->second, firstChar, lastChar), RGB(65, 130, 245));
                     }
                 } else {
-                    auto label = loadingFailed ? L"No se pudo cargar la página" :
+                    auto label = loadingFailed || failedPages.count(i) ? L"No se pudo cargar la página" :
                         L"Página " + std::to_wstring(i + 1) + L" · Cargando…";
                     sheet.top += D(24); DrawTextW(dc, label.c_str(), -1, &sheet, DT_CENTER | DT_TOP | DT_SINGLELINE);
                 }

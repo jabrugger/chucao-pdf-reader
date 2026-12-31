@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -128,5 +129,20 @@ public:
             if (!ok) DeleteFileW(temporary.c_str());
         }
         return ok;
+    }
+    // Every window is its own process with its own copy of the options. Apply only
+    // the fields that changed here over whatever is on disk, so one window never
+    // restores a stale value over a choice made in another. `fallback` is used
+    // when there is no readable file yet.
+    std::optional<AppSettings> Update(const AppSettings& fallback, const std::function<void(AppSettings&)>& change) const {
+        HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\ChucaoPDFReader.Settings");
+        DWORD waited = mutex ? WaitForSingleObject(mutex, 2000) : WAIT_FAILED;
+        AppSettings value = Read().value_or(fallback);
+        change(value);
+        bool ok = Write(value);
+        if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED) ReleaseMutex(mutex);
+        if (mutex) CloseHandle(mutex);
+        if (!ok) return {};
+        return value;
     }
 };

@@ -77,7 +77,7 @@ Root: HKCU; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; V
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir {#MyAppName}"; Flags: nowait postinstall skipifsilent shellexec
-Filename: "{app}\{#MyAppExeName}"; Parameters: "{param:RELAUNCHARGS|}"; Flags: nowait postinstall skipifnotsilent shellexec; Check: ShouldRelaunchAfterSilentUpdate
+Filename: "{app}\{#MyAppExeName}"; Parameters: "{code:RelaunchParameters}"; Flags: nowait postinstall skipifnotsilent shellexec; Check: ShouldRelaunchAfterSilentUpdate
 
 [Code]
 const
@@ -87,6 +87,15 @@ const
 function ShouldRelaunchAfterSilentUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
+// Only versions up to 0.2.28 send RELAUNCHARGS. Setup drops the quotes around the
+// path, so restore them when the whole value is one existing document.
+function RelaunchParameters(Param: String): String;
+begin
+  Result := ExpandConstant('{param:RELAUNCHARGS|}');
+  if (Result <> '') and (Pos('"', Result) = 0) and FileExists(Result) then
+    Result := AddQuotes(Result);
 end;
 
 procedure SHChangeNotify(EventId: Longint; Flags: Longint; Item1: Longint; Item2: Longint);

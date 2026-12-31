@@ -60,6 +60,8 @@ cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I deps\pdfium\include tools\source-test.cpp /Fo:build\source-test.obj /Fe:build\source-test.exe /link /LIBPATH:deps\pdfium\lib pdfium.dll.lib user32.lib gdi32.lib
 if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /I deps\pdfium\include tools\worker-test.cpp /Fo:build\worker-test.obj /Fe:build\worker-test.exe /link /LIBPATH:deps\pdfium\lib pdfium.dll.lib user32.lib gdi32.lib
+if errorlevel 1 exit /b 1
 echo Compilacion completada: build\Chucao.exe
 exit /b 0
 

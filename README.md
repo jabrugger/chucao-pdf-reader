@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1
 powershell -ExecutionPolicy Bypass -File scripts/test-package.ps1
 ```
 
-El primero compila y genera `dist/Chucao-0.2.28-win-x64.zip` con el ejecutable,
+El primero compila y genera `dist/Chucao-0.2.29-win-x64.zip` con el ejecutable,
 `pdfium.dll`, el LEEME, la licencia MIT y los avisos de PDFium y sus
 dependencias. El segundo descomprime el paquete, comprueba los archivos
 obligatorios y ejecuta el lector empaquetado contra un PDF sintético.
@@ -61,7 +61,7 @@ PDF opcional):
 powershell -ExecutionPolicy Bypass -File scripts/package-installer.ps1
 ```
 
-Produce `dist/Chucao-0.2.28-setup.exe` y `dist/SHA256SUMS.txt` (que debe
+Produce `dist/Chucao-0.2.29-setup.exe` y `dist/SHA256SUMS.txt` (que debe
 subirse como asset en cada release de GitHub junto al `.exe` y al `.zip` para
 habilitar la descarga e instalación automática verificada). El instalador y el
 EXE **no están firmados**: Windows SmartScreen puede mostrar "Windows protegió
@@ -138,6 +138,7 @@ tamaño, la posición y si la ventana estaba maximizada; ver
   Escape limpia la selección. Al arrastrar cerca de un borde la vista se desplaza.
 
 - Imprimir: Ctrl+P (diálogo de Windows, documento completo o rango de páginas).
+  Se puede seguir leyendo o cambiar de pestaña mientras se envía a la impresora.
 
 - Tema: el botón de tema abre **Opciones** (claro, oscuro o igual que el sistema);
   Ctrl+D alterna claro/oscuro directamente. La elección se recuerda en
@@ -178,7 +179,8 @@ tamaño, la posición y si la ventana estaba maximizada; ver
 El motor se ejecuta en un hilo dedicado. Los renderizados obsoletos se cancelan en
 los puntos de pausa que ofrece PDFium; las páginas visibles tienen prioridad sobre
 la precarga de vecinas. La caché de imágenes está limitada a 96 MiB y cada render a
-12 millones de píxeles; estos límites no incluyen la memoria interna del motor.
+12 millones de píxeles; en páginas más grandes, como los planos, se agrega solo la
+zona visible a resolución completa. Estos límites no incluyen la memoria interna del motor.
 Las dimensiones de las páginas lejanas se estiman hasta visitarlas, para evitar
 recorrer el PDF completo al abrir. La geometría del texto se obtiene bajo demanda
 al seleccionar, con caché acotada. La copia respeta los permisos del PDF y usa

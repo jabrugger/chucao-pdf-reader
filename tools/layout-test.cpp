@@ -50,6 +50,25 @@ int main() {
         fits.Rebuild(1000, 800, 2, ZoomMode::Manual); Check(near(fits.Width(0), 1224) && near(fits.Height(0), 1584), "manual zoom");
         Check(std::abs(fits.Scale(0) - 2) < 1e-9, "manual scale");
         Check(std::abs(fits.Scale(1) - 0) < 1e-9, "out-of-range scale");
+        // Large pages follow the zoom; only their bitmaps are limited.
+        DocumentLayout large; large.Reset(2); large.Learn(0, 2384, 3370); large.Learn(1, 595, 842);
+        large.Rebuild(1000, 800, 4, ZoomMode::Manual);
+        Check(large.Width(0) == 9536 && large.Height(0) == 13480 && large.Oversize(0), "A0 at 400 % keeps its real size");
+        Check(large.Width(1) == 2380 && !large.Oversize(1), "A4 at 400 % still fits in one bitmap");
+        auto preview = ScreenRenderSize(2384, 3370, 4);
+        Check(preview.width * static_cast<long long>(preview.height) <= 4000000, "oversize page keeps a bounded preview");
+        auto exact = ScreenRenderSize(595, 842, 4);
+        Check(exact.width == 2380 && exact.height == 3368, "normal pages render exactly");
+        PixelRect visible{4000, 6000, 1900, 1000};
+        auto region = DetailRegion(RequiredDetail(visible), 9536, 13480);
+        Check(region.Contains(visible) && region.left < visible.left && region.top < visible.top &&
+            static_cast<double>(region.width) * region.height <= DetailPixelLimit, "detail covers the view with a bounded margin");
+        auto corner = DetailRegion(RequiredDetail({0, 0, 1900, 1000}), 9536, 13480);
+        Check(corner.left == 0 && corner.top == 0 && corner.Contains({0, 0, 1900, 1000}), "detail stays inside the page");
+        auto wall = RequiredDetail({0, 0, 7680, 4320});
+        auto wallRegion = DetailRegion(wall, 9536, 13480);
+        Check(wallRegion.Contains(wall) && static_cast<double>(wallRegion.width) * wallRegion.height <= DetailPixelLimit, "8K viewport stays inside the budget");
+        Check(RequiredDetail({}).Empty() && DetailRegion({}, 10, 10).Empty(), "nothing visible, nothing to render");
         std::vector<TextBox> boxes{{.1, .1, .2, .2}, {.21, .1, .3, .2}, {}, {.1, .3, .2, .4}};
         Check(NearestCharacter(boxes, .25, .15, 1) == 1, "character hit");
         Check(NearestCharacter(boxes, .15, .35, 1) == 3, "line hit");

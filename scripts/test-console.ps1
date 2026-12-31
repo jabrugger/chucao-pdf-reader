@@ -11,6 +11,7 @@ $cases = @(
     @('update-test'), @('layout-test'), @('messages-test'), @('association-test'),
     @('reading-state-test', "$isolated/state"), @('recent-test', "$isolated/recent"),
     @('preferences-test', "$isolated/preferences"), @('search-worker-test', "$isolated/search"),
+    @('worker-test', "$isolated/worker"),
     @('source-test', "$isolated/source", "$root/deps/qpdf/qpdf-12.4.3-msvc64/bin/qpdf.exe"), @('robustness-test', "$isolated/robust"),
     @('outline-test', $results), @('links-test', $results),
     @('password-test', "$root/tests/fixtures/passwords")
@@ -30,3 +31,11 @@ if ($stress.ExitCode -ne 0 -or !([IO.File]::ReadAllText($stressReport) | Convert
     throw 'Falló la cancelación de miniaturas al cambiar rápidamente de páginas.'
 }
 Write-Host 'Miniaturas: 200 cambios de vista, resultados obsoletos, render del documento y cierre del panel: OK.'
+$largeReport = [IO.Path]::Combine($isolated, 'large-page.json')
+$largeArguments = @('--benchmark-large-page', ('"' + [IO.Path]::Combine($isolated, 'worker', 'large-page.pdf') + '"'), ('"' + $largeReport + '"'))
+$large = Start-Process -FilePath ([IO.Path]::Combine($ToolDirectory, 'Chucao.exe')) -ArgumentList $largeArguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
+if (!$large.WaitForExit(30000)) { $large.Kill(); throw 'La prueba de páginas grandes excedió 30 segundos.' }
+if ($large.ExitCode -ne 0 -or !([IO.File]::ReadAllText($largeReport) | ConvertFrom-Json).success) {
+    throw 'Una página grande no se amplió al 400 % con detalle en la zona visible.'
+}
+Write-Host 'Página A0: 400 % real, detalle visible, desplazamiento horizontal y vuelta al 50 %: OK.'

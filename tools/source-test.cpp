@@ -91,6 +91,10 @@ int wmain(int argc, wchar_t** argv) {
         return pdfsource::Service(argv[2], [](const std::wstring& path, const pdfsource::Request& request) {
             // Derive the test parent's PID from the private pipe name.
             auto filename = std::filesystem::path(path).filename().wstring();
+            // An engine that dies while answering, as a damaged PDF could cause.
+            if (filename.find(L"crash-render") == 0 && request.command == pdfsource::EngineRender) ExitProcess(9);
+            if (filename.find(L"crash-") == 0 && request.command != pdfsource::Open && request.command != pdfsource::EngineOpen &&
+                request.command != pdfsource::EngineRender) ExitProcess(9);
             if (filename.find(L"slow-") != 0) return;
             auto dash = filename.find(L'-', 5); if (dash == std::wstring::npos) return;
             DWORD pid = wcstoul(filename.substr(5, dash - 5).c_str(), nullptr, 10);
@@ -224,6 +228,36 @@ int wmain(int argc, wchar_t** argv) {
                 auto rendered = capture.Wait(Result::Image, 80);
                 Check(!rendered->pixels.empty() && hasDarkPixels(rendered->pixels), "render page stream stored past 4 GiB offset");
                 largeWorker.Close(81); capture.Wait(Result::Closed, 81);
+            }
+            // Every request must get an answer even when the engine dies on it.
+            for (const wchar_t* name : {L"crash-requests.pdf", L"crash-render.pdf"}) {
+                auto crashing = file(name); Check(writeSparseOver4G(crashing), "sparse crash fixture");
+                {
+                    PdfWorker worker(window, self);
+                    worker.Load(crashing, L"", 90); capture.Wait(Result::Opened, 90);
+                    if (std::wstring(name) == L"crash-render.pdf") {
+                        auto revision = worker.Render({0, 1}, 800, 800, 1, ZoomMode::Manual, 24, 90, 1);
+                        for (int page : {0, 1}) {
+                            auto failed = capture.Wait(Result::Failure, 90);
+                            Check(failed->page == page && failed->revision == revision && !failed->message.empty(), "each page reports the engine failure");
+                        }
+                    } else {
+                        worker.LoadOutline(90);
+                        auto outline = capture.Wait(Result::OutlineReady, 90);
+                        Check(outline->outline.entries.empty() && !outline->message.empty(), "outline failure is answered");
+                        worker.LoadLinks(0, 90); Check(capture.Wait(Result::LinksReady, 90)->links.empty(), "links failure is answered");
+                        auto ticket = worker.Search(L"x", 0, 90);
+                        auto search = capture.Wait(Result::Search, 90);
+                        Check(search->revision == ticket && search->match < 0 && !search->message.empty(), "search failure is not an empty result");
+                        worker.TextGeometry(0, 90); Check(!capture.Wait(Result::Geometry, 90)->message.empty(), "text failure is answered");
+                        worker.CopyText(0, 0, 0, 1, 90, 5); Check(!capture.Wait(Result::Copied, 90)->message.empty(), "copy failure is answered");
+                        worker.CountMatches(L"x", {}, 90, ticket, 0, 0);
+                        Check(capture.Wait(Result::SearchCount, 90)->complete, "count finishes without the unreadable pages");
+                        worker.Render({0}, 800, 800, 1, ZoomMode::Manual, 24, 90, 2);
+                        Check(!capture.Wait(Result::Image, 90)->pixels.empty(), "the engine restarts and draws after each failure");
+                    }
+                }
+                std::filesystem::remove(crashing);
             }
             // Blocked open on > 4 GiB file: switch to another PDF quickly.
             Check(writeSparseOver4G(slowLargeOpen), "sparse slowLargeOpen");
