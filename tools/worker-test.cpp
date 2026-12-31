@@ -36,9 +36,12 @@ void operator delete(void* memory, size_t) noexcept { std::free(memory); }
 // A printer that only counts. The device context is a small memory bitmap.
 static std::atomic<int> endedPages{0}, endedDocuments{0}, abortedDocuments{0}, failAtPage{0};
 static HANDLE firstPagePrinted = nullptr;
+// While reset, the printer stops after a page: the test can act in the middle of a
+// job on any computer, without heavy pages or guessing times.
+static HANDLE printerReady = nullptr;
 static int CountStartDoc(HDC, const DOCINFOW*) { return 1; }
 static int CountStartPage(HDC) { return failAtPage && endedPages + 1 >= failAtPage ? 0 : 1; }
-static int CountEndPage(HDC) { ++endedPages; SetEvent(firstPagePrinted); return 1; }
+static int CountEndPage(HDC) { ++endedPages; SetEvent(firstPagePrinted); WaitForSingleObject(printerReady, 10000); return 1; }
 static int CountEndDoc(HDC) { ++endedDocuments; return 1; }
 static int CountAbortDoc(HDC) { ++abortedDocuments; return 1; }
 #define StartDocW CountStartDoc
@@ -134,13 +137,13 @@ int wmain(int argc, wchar_t** argv) {
         auto folder = std::filesystem::path(argv[1]); std::filesystem::create_directories(folder);
         auto file = [&](const wchar_t* name) { return (folder / name).wstring(); };
         wchar_t self[32768]{}; Check(GetModuleFileNameW(nullptr, self, 32768) > 0, "test helper path");
-        firstPagePrinted = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        firstPagePrinted = CreateEventW(nullptr, TRUE, FALSE, nullptr); printerReady = CreateEventW(nullptr, TRUE, TRUE, nullptr);
         Capture capture; WNDCLASSW cls{}; cls.lpfnWndProc = CaptureProc; cls.hInstance = GetModuleHandleW(nullptr); cls.lpszClassName = L"ChucaoWorkerTest"; RegisterClassW(&cls);
         HWND window = CreateWindowW(cls.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, cls.hInstance, &capture);
         Check(window != nullptr, "message-only window");
         constexpr int Pages = 24;
         auto printed = file(L"imprimir con espacios.pdf"), other = file(L"other.pdf"), poster = file(L"large-page.pdf");
-        WritePdf(printed, Pages, 595, 842, 3000); WritePdf(other, 2, 595, 842, 10); WritePdf(poster, 2, 2384, 3370, 4000);
+        WritePdf(printed, Pages, 595, 842, 200); WritePdf(other, 2, 595, 842, 10); WritePdf(poster, 2, 2384, 3370, 4000);
         const std::wstring sent = L"Documento enviado a la impresora.";
         auto complete = [&](const Result& result) {
             return result.message == sent && endedPages == Pages && endedDocuments == 1 && abortedDocuments == 0;
@@ -152,21 +155,23 @@ int wmain(int argc, wchar_t** argv) {
             Check(complete(*capture.Wait(Result::Printed, 1)), "print every page");
 
             // Reading goes on while printing: a render asked for later arrives first.
-            capture.Clear(); ResetPrinter(); worker.PrintDocument(TestPrinter(), 0, Pages - 1, 1);
+            capture.Clear(); ResetPrinter(); ResetEvent(printerReady); worker.PrintDocument(TestPrinter(), 0, Pages - 1, 1);
             Check(WaitForSingleObject(firstPagePrinted, 10000) == WAIT_OBJECT_0, "printing started");
             worker.SetRotation(1, 1);
             for (int i = 0; i < 6; ++i) worker.Render({i}, 800, 800, 1, ZoomMode::Manual, 24, 1, 1); // Cancels the previous one.
+            SetEvent(printerReady);
             auto result = capture.Wait(Result::Printed, 1);
             Check(complete(*result), "rotation and cancelled renders do not touch the printed copy");
             auto image = std::find(capture.order.begin(), capture.order.end(), Result::Image);
             Check(image != capture.order.end() && image < std::find(capture.order.begin(), capture.order.end(), Result::Printed), "the reader keeps drawing while it prints");
 
             // Changing tabs used to abort the job without a word.
-            capture.Clear(); ResetPrinter(); worker.PrintDocument(TestPrinter(), 0, Pages - 1, 1);
+            capture.Clear(); ResetPrinter(); ResetEvent(printerReady); worker.PrintDocument(TestPrinter(), 0, Pages - 1, 1);
             Check(WaitForSingleObject(firstPagePrinted, 10000) == WAIT_OBJECT_0, "printing started before the tab change");
             worker.Load(other, L"", 2);
+            Check(endedPages == 1, "the tab change happened during the job");
+            SetEvent(printerReady);
             Check(capture.Wait(Result::Opened, 2)->pages == 2, "the other tab opens while printing");
-            Check(endedDocuments == 0, "the tab change happened during the job");
             Check(complete(*capture.Wait(Result::Printed, 1)), "printing survives a tab change");
 
             // The file can disappear after opening it (temporary attachments).
@@ -213,12 +218,14 @@ int wmain(int argc, wchar_t** argv) {
         {
             auto worker = std::make_unique<PdfWorker>(window, self);
             worker->Load(printed, L"", 20); capture.Wait(Result::Opened, 20);
-            ResetPrinter(); worker->PrintDocument(TestPrinter(), 0, Pages - 1, 20);
+            ResetPrinter(); ResetEvent(printerReady); worker->PrintDocument(TestPrinter(), 0, Pages - 1, 20);
             Check(WaitForSingleObject(firstPagePrinted, 10000) == WAIT_OBJECT_0, "printing started before closing");
-            worker.reset();
+            // The printer answers only after the shutdown has begun.
+            std::thread printer([] { Sleep(200); SetEvent(printerReady); });
+            worker.reset(); printer.join();
             Check(endedPages < Pages && endedDocuments == 0 && abortedDocuments == 1, "closing the application aborts the job once");
         }
-        capture.Clear(); DestroyWindow(window); CloseHandle(firstPagePrinted);
+        capture.Clear(); DestroyWindow(window); CloseHandle(firstPagePrinted); CloseHandle(printerReady);
         std::puts("worker: background printing, tab change, moved file, printer error, shutdown, large page detail and low memory OK");
         return 0;
     } catch (const std::exception& error) { std::fprintf(stderr, "worker-test: %s\n", error.what()); return 1; }
