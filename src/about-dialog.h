@@ -17,7 +17,7 @@ INT_PTR CALLBACK AboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
         SetDlgItemTextW(dialog, IDC_ABOUT_RELEASE, L"Fecha de release: " CHUCAO_WIDE(CHUCAO_RELEASE_DATE));
         {   // Make the bird as tall as the text beside it, square, whatever the DPI.
             auto clientRect = [&](int id) { RECT r{}; GetWindowRect(GetDlgItem(dialog, id), &r); MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT*>(&r), 2); return r; };
-            RECT title = clientRect(IDC_ABOUT_TITLE), release = clientRect(IDC_ABOUT_RELEASE), link = clientRect(IDC_ABOUT_REPOSITORY), icon = clientRect(IDC_ABOUT_ICON);
+            RECT title = clientRect(IDC_ABOUT_TITLE), release = clientRect(IDC_ABOUT_RELEASE), link = clientRect(IDC_ABOUT_WEBSITE), icon = clientRect(IDC_ABOUT_ICON);
             int side = std::max<LONG>(32, link.top + (release.bottom - release.top) - title.top);
             if (HICON bird = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_CHUCAO), IMAGE_ICON, side, side, LR_DEFAULTCOLOR))) {
                 SetWindowPos(GetDlgItem(dialog, IDC_ABOUT_ICON), nullptr, icon.left, title.top, side, side, SWP_NOZORDER);
@@ -94,11 +94,11 @@ INT_PTR CALLBACK AboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
             y = std::max<int>(monitor.rcWork.top, std::min<int>(y, monitor.rcWork.bottom - dialogHeight));
         }
         SetWindowPos(dialog, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-        // Start on informational text; Tab can still move to the repository link
+        // Start on informational text; Tab can still move to the website link
         // and then to the hotkey table.
         SetFocus(GetDlgItem(dialog, IDC_ABOUT_TITLE));
         LITEM link{}; link.mask = LIF_ITEMINDEX | LIF_STATE; link.iLink = 0; link.stateMask = LIS_FOCUSED;
-        SendDlgItemMessageW(dialog, IDC_ABOUT_REPOSITORY, LM_SETITEM, 0, reinterpret_cast<LPARAM>(&link));
+        SendDlgItemMessageW(dialog, IDC_ABOUT_WEBSITE, LM_SETITEM, 0, reinterpret_cast<LPARAM>(&link));
         return FALSE;
     }
     if (message == WM_DESTROY) {
@@ -110,9 +110,9 @@ INT_PTR CALLBACK AboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
     }
     if (message == WM_NOTIFY) {
         auto notification = reinterpret_cast<NMHDR*>(lp);
-        if (notification->idFrom == IDC_ABOUT_REPOSITORY && (notification->code == NM_CLICK || notification->code == NM_RETURN)) {
-            if (reinterpret_cast<INT_PTR>(ShellExecuteW(dialog, L"open", CHUCAO_WIDE(CHUCAO_REPOSITORY), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                MessageBoxW(dialog, L"No se pudo abrir el navegador para visitar el repositorio.", L"Chucao", MB_OK | MB_ICONINFORMATION);
+        if (notification->idFrom == IDC_ABOUT_WEBSITE && (notification->code == NM_CLICK || notification->code == NM_RETURN)) {
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(dialog, L"open", CHUCAO_WIDE(CHUCAO_WEBSITE), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                MessageBoxW(dialog, L"No se pudo abrir el navegador para visitar la página de Chucao.", L"Chucao", MB_OK | MB_ICONINFORMATION);
             return TRUE;
         }
     }

@@ -2128,7 +2128,7 @@ public:
             // that instead of leaving the user with a button that does nothing.
             if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDD_ABOUT), window, AboutProc, 0) == -1)
                 MessageBoxW(window, L"Chucao PDF Reader " CHUCAO_WIDE(CHUCAO_VERSION_STRING)
-                    L"\n\nNo se pudo abrir el cuadro Acerca de.\n" CHUCAO_WIDE(CHUCAO_REPOSITORY),
+                    L"\n\nNo se pudo abrir el cuadro Acerca de.\n" CHUCAO_WIDE(CHUCAO_WEBSITE),
                     L"Acerca de Chucao", MB_OK | MB_ICONINFORMATION);
             return;
         }

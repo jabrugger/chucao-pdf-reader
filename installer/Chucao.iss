@@ -5,8 +5,8 @@
   #define MyVersion "0.0.0"
 #endif
 #define MyAppName "Chucao PDF Reader"
-#define MyAppPublisher "Jorge Andres Brugger"
-#define MyAppURL "https://github.com/jabrugger/chucao-pdf-reader"
+#define MyAppPublisher "Jorge Andrés Brugger"
+#define MyAppURL "https://ideaworks.com.ar/software/chucao/"
 #define MyAppExeName "Chucao.exe"
 
 [Setup]
